@@ -72,26 +72,10 @@ require_cfg "CONFIG_GRUB_EFI_IMAGES"
 require_cfg_exact 'CONFIG_GRUB_TIMEOUT="3"'
 require_cfg_exact "CONFIG_TARGET_ROOTFS_PARTSIZE=1024"
 
-# 2. Compiler options & Braswell/Airmont optimization flags
+# 2. Compiler options (keep upstream x86/64 defaults + ccache)
 require_cfg "CONFIG_DEVEL"
-require_cfg "CONFIG_TARGET_OPTIONS"
 require_cfg "CONFIG_CCACHE"
-
-opt_line="$(grep -E '^CONFIG_TARGET_OPTIMIZATION=' "$CONFIG_FILE" || true)"
-if [ -z "$opt_line" ]; then
-  fail "Missing CONFIG_TARGET_OPTIMIZATION"
-else
-  if printf '%s' "$opt_line" | grep -q -- '-march=silvermont'; then
-    pass "CONFIG_TARGET_OPTIMIZATION includes -march=silvermont"
-  else
-    fail "CONFIG_TARGET_OPTIMIZATION missing -march=silvermont: $opt_line"
-  fi
-  if printf '%s' "$opt_line" | grep -Eq '(-O3|goldmont|x86-64-v3|-mavx)'; then
-    fail "CONFIG_TARGET_OPTIMIZATION contains unsupported/disallowed flag: $opt_line"
-  else
-    pass "CONFIG_TARGET_OPTIMIZATION avoids -O3/goldmont/x86-64-v3/AVX"
-  fi
-fi
+forbid_cfg "CONFIG_TARGET_OPTIONS"
 
 # 3. Required hardware drivers, kernel modules & packages
 required_packages=(

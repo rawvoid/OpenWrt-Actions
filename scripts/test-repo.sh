@@ -280,11 +280,9 @@ run_negative_fixture() {
   fi
 }
 
-sed 's/-march=silvermont/-march=goldmont/' "${tmp_dir}/pass.config" > "${tmp_dir}/bad_arch.config"
-run_negative_fixture "goldmont arch" "${tmp_dir}/bad_arch.config"
-
-sed 's/-O2/-O3/' "${tmp_dir}/pass.config" > "${tmp_dir}/bad_o3.config"
-run_negative_fixture "-O3 flag" "${tmp_dir}/bad_o3.config"
+cp "${tmp_dir}/pass.config" "${tmp_dir}/bad_target_opts.config"
+printf 'CONFIG_TARGET_OPTIONS=y\n' >> "${tmp_dir}/bad_target_opts.config"
+run_negative_fixture "CONFIG_TARGET_OPTIONS=y" "${tmp_dir}/bad_target_opts.config"
 
 sed 's/CONFIG_GRUB_TIMEOUT="3"/CONFIG_GRUB_TIMEOUT="0"/' "${tmp_dir}/pass.config" > "${tmp_dir}/bad_grub_timeout.config"
 run_negative_fixture "GRUB_TIMEOUT=0" "${tmp_dir}/bad_grub_timeout.config"
@@ -407,7 +405,7 @@ mkdir -p "$mock_bin" "${mock_owrt}/scripts"
 printf 'dummy-legacy-image\n' > "${mock_bin}/immortalwrt-25.12.2-x86-64-generic-squashfs-combined.img.gz"
 printf 'dummy-efi-image\n' > "${mock_bin}/immortalwrt-25.12.2-x86-64-generic-squashfs-combined-efi.img.gz"
 printf 'dummy-rootfs-only\n' > "${mock_bin}/immortalwrt-25.12.2-x86-64-generic-squashfs-rootfs.img.gz"
-printf 'CONFIG_TARGET_OPTIMIZATION="-O2 -pipe -march=silvermont -maes -mpclmul"\n' > "${mock_owrt}/.config"
+printf 'CONFIG_TARGET_OPTIMIZATION="-Os -pipe"\n' > "${mock_owrt}/.config"
 printf 'All checks passed\n' > "${tmp_dir}/verify.log"
 
 # shellcheck disable=SC2016
@@ -421,7 +419,7 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   [ ! -e "${mock_out}/immortalwrt-25.12.2-x86-64-generic-squashfs-rootfs.img.gz" ] && \
   grep -q 'generic-squashfs-combined.img.gz' "${mock_out}/release-body.md" && \
   grep -q 'generic-squashfs-combined-efi.img.gz' "${mock_out}/release-body.md" && \
-  grep -q 'march=silvermont' "${mock_out}/release-body.md" && \
+  grep -qF '**Target Optimization**: `-Os -pipe`' "${mock_out}/release-body.md" && \
   grep -qF '**Default LAN IP**: `10.11.1.1`' "${mock_out}/release-body.md"; then
   pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, and release notes"
 else
