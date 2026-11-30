@@ -89,7 +89,9 @@ required_packages=(
   kmod-crypto-gcm
   kmod-crypto-sha256
   kmod-tcp-bbr
-  kmod-sched-cake
+  kmod-nft-tproxy
+  kmod-nft-socket
+  kmod-inet-diag
   kmod-tun
   ppp
   ppp-mod-pppoe
@@ -110,10 +112,8 @@ required_packages=(
   bind-host
   openssl-util
   luci-app-zerotier
-  luci-app-sqm
-  luci-app-watchcat
   luci-theme-argon
-  luci-app-argon-config
+  luci-theme-footstrap
   luci-theme-bootstrap
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
@@ -123,10 +123,8 @@ required_packages=(
   luci-i18n-upnp-zh-cn
   luci-i18n-ddns-zh-cn
   luci-i18n-zerotier-zh-cn
-  luci-i18n-sqm-zh-cn
-  luci-i18n-watchcat-zh-cn
-  luci-i18n-argon-config-zh-cn
   htop
+  btop
   vim-full
   openssh-sftp-server
   curl
