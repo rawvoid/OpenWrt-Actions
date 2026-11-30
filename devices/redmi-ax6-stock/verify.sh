@@ -136,11 +136,9 @@ for pkg in "${required_packages[@]}"; do
   require_cfg "CONFIG_PACKAGE_${pkg}"
 done
 
-# 4. Forbidden bloat, excluded plugins, unused hardware drivers & conflicting packages
+# 4. Forbidden stripped defaults, unused hardware drivers, legacy Lua LuCI & conflicting packages
 forbidden_symbols=(
   CONFIG_TARGET_ROOTFS_INITRAMFS
-  CONFIG_TARGET_ROOTFS_EXT4FS
-  CONFIG_TARGET_ROOTFS_TARGZ
   CONFIG_PACKAGE_automount
   CONFIG_PACKAGE_block-mount
   CONFIG_PACKAGE_losetup
@@ -150,22 +148,9 @@ forbidden_symbols=(
   CONFIG_PACKAGE_kmod-phy-aquantia
   CONFIG_PACKAGE_miniupnpd-iptables
   CONFIG_PACKAGE_iptables-zz-legacy
-  CONFIG_PACKAGE_bind-host
-  CONFIG_PACKAGE_luci-app-ddns-go
-  CONFIG_PACKAGE_luci-app-autoreboot
-  CONFIG_PACKAGE_luci-app-smartdns
-  CONFIG_PACKAGE_smartdns
-  CONFIG_PACKAGE_luci-app-ttyd
-  CONFIG_PACKAGE_socat
-  CONFIG_PACKAGE_luci-app-usteer
-  CONFIG_PACKAGE_dawn
-  CONFIG_PACKAGE_luci-theme-argon
-  CONFIG_PACKAGE_luci-app-argon-config
+  CONFIG_PACKAGE_luci-compat
+  CONFIG_PACKAGE_luci-lua-runtime
   CONFIG_PACKAGE_ip-tiny
-  CONFIG_PACKAGE_vim-full
-  CONFIG_PACKAGE_vim-fuller
-  CONFIG_PACKAGE_vim-runtime
-  CONFIG_PACKAGE_nano
 )
 
 for sym in "${forbidden_symbols[@]}"; do

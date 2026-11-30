@@ -138,6 +138,10 @@ required_packages=(
   bind-dig
   smartmontools
   lsblk
+  blkid
+  parted
+  e2fsprogs
+  block-mount
   jq
 )
 
@@ -145,29 +149,23 @@ for pkg in "${required_packages[@]}"; do
   require_cfg "CONFIG_PACKAGE_${pkg}"
 done
 
-# 4. Forbidden wireless stack, conflicting/unwanted packages, and VM image formats
+# 4. Forbidden wireless stack, legacy Lua LuCI, conflicting packages & stripped x86 defaults
 forbid_cfg_regex "wireless/Wi-Fi" \
   '^CONFIG_PACKAGE_(kmod-mac80211|kmod-cfg80211|wireless-regdb|iw|iw-full|iwinfo|wpad.*|hostapd.*|wpa-supplicant.*)=y$'
 
 forbidden_symbols=(
-  CONFIG_PACKAGE_luci-app-ddns-go
+  CONFIG_PACKAGE_luci-compat
+  CONFIG_PACKAGE_luci-lua-runtime
   CONFIG_PACKAGE_ethtool
   CONFIG_PACKAGE_vim
   CONFIG_PACKAGE_ip-tiny
   CONFIG_PACKAGE_miniupnpd-iptables
   CONFIG_PACKAGE_iptables-zz-legacy
-  CONFIG_PACKAGE_zram-swap
-  CONFIG_PACKAGE_irqbalance
   CONFIG_PACKAGE_automount
   CONFIG_PACKAGE_kmod-drm-i915
   CONFIG_PACKAGE_i915-firmware-dmc
   CONFIG_TARGET_ROOTFS_EXT4FS
   CONFIG_TARGET_ROOTFS_TARGZ
-  CONFIG_ISO_IMAGES
-  CONFIG_VDI_IMAGES
-  CONFIG_VMDK_IMAGES
-  CONFIG_VHDX_IMAGES
-  CONFIG_QCOW2_IMAGES
   CONFIG_PACKAGE_kmod-e1000
   CONFIG_PACKAGE_kmod-e1000e
   CONFIG_PACKAGE_kmod-igc
@@ -175,9 +173,7 @@ forbidden_symbols=(
   CONFIG_PACKAGE_kmod-i40e
   CONFIG_PACKAGE_kmod-r8125
   CONFIG_PACKAGE_kmod-r8126
-  CONFIG_PACKAGE_kmod-r8127
   CONFIG_PACKAGE_kmod-r8168
-  CONFIG_PACKAGE_kmod-r8169
   CONFIG_PACKAGE_kmod-vmxnet3
 )
 

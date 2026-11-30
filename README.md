@@ -76,7 +76,7 @@ OpenWrt-Actions/
 - **固件基线**：ImmortalWrt `v25.12.2`（Linux `6.12`，`firewall4` / `nftables`，`apk` 包管理）。
 - **编译优化**：沿用 OpenWrt/ImmortalWrt 上游默认 `x86/64` 参数（不覆盖 `CONFIG_TARGET_OPTIONS`，避免向裸机 GRUB 注入 SSE/SIMD 指令并保证全 x86_64 物理机/PVE 兼容；内核与 OpenSSL 仍通过运行时 CPUID 自动启用 AES-NI），开启 `ccache`。
 - **镜像输出**：同时生成 Legacy BIOS/MBR（`*squashfs-combined.img.gz`）与 UEFI/GPT（`*squashfs-combined-efi.img.gz`）SquashFS 双镜像，GRUB 菜单超时 `3s`，根分区默认 `1024 MiB`。
-- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、LuCI HTTPS（`luci-ssl-openssl`）+ Argon / Bootstrap 主题 + 中文语言包、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`smartmontools`、`lsblk`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
+- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、纯现代 JS / ucode LuCI HTTPS（`luci-ssl-openssl` + Argon / Bootstrap 主题 + 中文语言包，禁止 `luci-compat` / `luci-lua-runtime`）、磁盘分区与原生挂载点管理（`parted`、`e2fsprogs`、`blkid`、`block-mount`、`lsblk`、`smartmontools`）、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
 
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
@@ -150,7 +150,7 @@ sysctl kernel.panic net.ipv4.tcp_congestion_control \
 - **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`。
 - **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）。
 - **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Bootstrap 主题 + 中文）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
-- **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像，并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
+- **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像、禁止老旧 Lua LuCI 兼容层（`luci-compat` / `luci-lua-runtime`），并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
 
 ### 刷机与使用注意事项
 - **分区确认**：仅适用于**原厂双分区**或兼容原厂分区表的第三方自定义 U-Boot；若已改为 OpenWrt 扩容单分区布局，请勿直接刷入。

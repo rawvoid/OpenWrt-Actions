@@ -293,13 +293,15 @@ run_negative_fixture "missing CONFIG_GRUB_IMAGES" "${tmp_dir}/missing_legacy_gru
 for bad_sym in \
   "CONFIG_PACKAGE_kmod-mac80211=y" \
   "CONFIG_PACKAGE_wpad-basic-openssl=y" \
-  "CONFIG_PACKAGE_luci-app-ddns-go=y" \
+  "CONFIG_PACKAGE_luci-compat=y" \
+  "CONFIG_PACKAGE_luci-lua-runtime=y" \
   "CONFIG_PACKAGE_ethtool=y" \
+  "CONFIG_PACKAGE_vim=y" \
+  "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_miniupnpd-iptables=y" \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
-  "CONFIG_VDI_IMAGES=y" \
-  "CONFIG_PACKAGE_zram-swap=y" \
-  "CONFIG_PACKAGE_irqbalance=y" \
+  "CONFIG_TARGET_ROOTFS_EXT4FS=y" \
+  "CONFIG_TARGET_ROOTFS_TARGZ=y" \
   "CONFIG_PACKAGE_automount=y" \
   "CONFIG_PACKAGE_kmod-drm-i915=y" \
   "CONFIG_PACKAGE_i915-firmware-dmc=y"; do
@@ -339,19 +341,14 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "wrong x86 arch" "${t
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
   "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
-  "CONFIG_PACKAGE_vim-full=y" \
-  "CONFIG_PACKAGE_vim-runtime=y" \
-  "CONFIG_PACKAGE_nano=y" \
-  "CONFIG_PACKAGE_bind-host=y" \
-  "CONFIG_PACKAGE_luci-theme-argon=y" \
-  "CONFIG_PACKAGE_luci-app-autoreboot=y" \
-  "CONFIG_PACKAGE_luci-app-smartdns=y" \
-  "CONFIG_PACKAGE_luci-app-ttyd=y" \
-  "CONFIG_PACKAGE_socat=y" \
-  "CONFIG_PACKAGE_luci-app-usteer=y" \
+  "CONFIG_PACKAGE_luci-compat=y" \
+  "CONFIG_PACKAGE_luci-lua-runtime=y" \
   "CONFIG_PACKAGE_miniupnpd-iptables=y" \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
+  "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_automount=y" \
+  "CONFIG_PACKAGE_block-mount=y" \
+  "CONFIG_PACKAGE_losetup=y" \
   "CONFIG_PACKAGE_kmod-usb3=y" \
   "CONFIG_PACKAGE_kmod-phy-aquantia=y"; do
   fixture_file="${tmp_dir}/ax6_bad_${bad_sym//=/_}.config"
@@ -378,18 +375,23 @@ run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing kmod-nft
 
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
+  "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
   "CONFIG_NSS_MEM_PROFILE_HIGH=y" \
   "CONFIG_ATH11K_MEM_PROFILE_1G=y" \
   "CONFIG_FEED_nss_packages=y" \
   "CONFIG_FEED_sqm_scripts_nss=y" \
+  "CONFIG_PACKAGE_automount=y" \
+  "CONFIG_PACKAGE_block-mount=y" \
+  "CONFIG_PACKAGE_losetup=y" \
   "CONFIG_PACKAGE_e2fsprogs=y" \
   "CONFIG_PACKAGE_f2fs-tools=y" \
   "CONFIG_PACKAGE_kmod-ath11k-pci=y" \
   "CONFIG_PACKAGE_kmod-phy-aquantia=y" \
-  "CONFIG_PACKAGE_vim-full=y" \
-  "CONFIG_PACKAGE_bind-host=y" \
-  "CONFIG_PACKAGE_luci-theme-argon=y" \
-  "CONFIG_PACKAGE_luci-app-autoreboot=y"; do
+  "CONFIG_PACKAGE_miniupnpd-iptables=y" \
+  "CONFIG_PACKAGE_iptables-zz-legacy=y" \
+  "CONFIG_PACKAGE_ip-tiny=y" \
+  "CONFIG_PACKAGE_luci-compat=y" \
+  "CONFIG_PACKAGE_luci-lua-runtime=y"; do
   fixture_file="${tmp_dir}/ax6_nss_bad_${bad_sym//=/_}.config"
   cp "${tmp_dir}/ax6_nss_pass.config" "$fixture_file"
   printf '%s\n' "$bad_sym" >> "$fixture_file"
