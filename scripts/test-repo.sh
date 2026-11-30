@@ -373,8 +373,8 @@ fi
 grep -vxF 'CONFIG_NSS_MEM_PROFILE_MEDIUM=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_512m.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing 512M NSS profile" "${tmp_dir}/ax6_nss_no_512m.config"
 
-grep -vxF 'CONFIG_PACKAGE_sqm-scripts-nss=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_sqm.config"
-run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing sqm-scripts-nss" "${tmp_dir}/ax6_nss_no_sqm.config"
+grep -vxF 'CONFIG_PACKAGE_kmod-nft-tproxy=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_tproxy.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing kmod-nft-tproxy" "${tmp_dir}/ax6_nss_no_tproxy.config"
 
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \

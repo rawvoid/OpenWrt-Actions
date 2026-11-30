@@ -87,7 +87,9 @@ required_packages=(
   luci-app-cpufreq
   luci-i18n-cpufreq-zh-cn
   kmod-tcp-bbr
-  kmod-sched-cake
+  kmod-nft-tproxy
+  kmod-nft-socket
+  kmod-inet-diag
   kmod-tun
   ppp
   ppp-mod-pppoe
@@ -108,19 +110,11 @@ required_packages=(
   luci-i18n-wol-zh-cn
   luci-app-vlmcsd
   luci-i18n-vlmcsd-zh-cn
-  luci-app-sqm
-  luci-i18n-sqm-zh-cn
-  luci-app-watchcat
-  luci-i18n-watchcat-zh-cn
   luci-proto-wireguard
   wireguard-tools
   kmod-wireguard
   luci-app-zerotier
   luci-i18n-zerotier-zh-cn
-  luci-app-nlbwmon
-  luci-i18n-nlbwmon-zh-cn
-  luci-app-arpbind
-  luci-i18n-arpbind-zh-cn
   luci
   luci-ssl-openssl
   luci-theme-bootstrap

@@ -140,21 +140,21 @@ sysctl kernel.panic net.ipv4.tcp_congestion_control \
 
 两套面向 **Redmi 路由器 AX6（原厂双分区 `redmi_ax6-stock`，35.75 MiB 活动分区）** 的平行主路由档案，默认 LAN IP 均为 `192.168.10.1`，可根据需要分别或并行触发编译：
 
-| 档案名 | 上游基线 | 转发加速 | SQM 队列 | 适用场景 |
-| --- | --- | --- | --- | --- |
-| `redmi-ax6-stock` | `immortalwrt/immortalwrt` `v25.12.2` | 软件流卸载（按需在防火墙开启） | 标准 `luci-app-sqm` + `kmod-sched-cake` | 纯官方稳定保底，与官方签名 `apk` 源 100% 兼容 |
-| `redmi-ax6-stock-nss` | `LiBwrt/LibWrt` `v25.12.2`（`ref_override` 可填 `25.12-nss` 追踪最新提交） | 高通满血 NSS（NAT/PPPoE/Bridge/VLAN + Wi-Fi Offload） | `luci-app-sqm` + `sqm-scripts-nss`（LuCI 中选 `nss-zk.qos`） | 跑满千兆有线/无线时 CPU 占用极低、发热量更低 |
+| 档案名 | 上游基线 | 转发加速 | 适用场景 |
+| --- | --- | --- | --- |
+| `redmi-ax6-stock` | `immortalwrt/immortalwrt` `v25.12.2` | 软件流卸载（按需在防火墙开启） | 纯官方稳定保底，与官方签名 `apk` 源 100% 兼容 |
+| `redmi-ax6-stock-nss` | `LiBwrt/LibWrt` `v25.12.2`（`ref_override` 可填 `25.12-nss` 追踪最新提交） | 高通满血 NSS（NAT/PPPoE/Bridge/VLAN + Wi-Fi Offload） | 跑满千兆有线/无线时 CPU 占用极低、发热量更低 |
 
 ### 硬件基线与共同配置
 - **硬件平台**：Qualcomm IPQ8071A（4 核 Cortex-A53 1.4 GHz，支持 ARMv8 CRC/AES/SHA）、512 MiB RAM、128 MiB NAND（原厂双分区 `rootfs` / `rootfs_1` 各 35.75 MiB）、QCN5024（2.4G）+ QCN5054（5G）Wi-Fi 6，无 USB 接口。
 - **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`。
 - **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）。
-- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Bootstrap 主题 + 中文）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、SQM、Watchcat、TCP BBR、WireGuard、ZeroTier、流量统计（`luci-app-nlbwmon`）、静态 ARP 绑定（`luci-app-arpbind`）、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
+- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Bootstrap 主题 + 中文）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
 - **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像，并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
 
 ### 刷机与使用注意事项
 - **分区确认**：仅适用于**原厂双分区**或兼容原厂分区表的第三方自定义 U-Boot；若已改为 OpenWrt 扩容单分区布局，请勿直接刷入。
-- **两套固件互刷**：在 `redmi-ax6-stock` 与 `redmi-ax6-stock-nss` 之间通过 `sysupgrade` 切换时，请**不要勾选保留配置**，防止卸载开关与 SQM 队列脚本残留冲突。
+- **两套固件互刷**：在 `redmi-ax6-stock` 与 `redmi-ax6-stock-nss` 之间通过 `sysupgrade` 切换时，请**不要勾选保留配置**，防止转发卸载开关残留冲突。
 - **NSS 版专用禁忌**：`redmi-ax6-stock-nss` 首次启动脚本 [99-z9-device](devices/redmi-ax6-stock-nss/files/etc/uci-defaults/99-z9-device) 已自动禁用 `packet_steering`、软件流卸载与硬件流卸载，日常请勿在防火墙里手动开启；同时避免使用 DSA `config bridge-vlan` 语法（与 NSS Wi-Fi Offload 不兼容）。
 - **无线建议**：首次配置将国家代码设为 `CN`；5GHz 追求极稳推荐 `80MHz` 固定非 DFS 信道（如 36/44/149），2.4GHz 推荐 `20MHz` + `WPA2-PSK` 兼容老旧 IoT 设备。
 
