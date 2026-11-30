@@ -111,9 +111,11 @@ required_packages=(
   ddns-scripts-cloudflare
   bind-host
   openssl-util
+  luci-proto-wireguard
+  wireguard-tools
+  kmod-wireguard
   luci-app-zerotier
   luci-theme-argon
-  luci-theme-footstrap
   luci-theme-bootstrap
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn

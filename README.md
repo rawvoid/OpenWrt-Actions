@@ -76,7 +76,7 @@ OpenWrt-Actions/
 - **固件基线**：ImmortalWrt `v25.12.2`（Linux `6.12`，`firewall4` / `nftables`，`apk` 包管理）。
 - **编译优化**：沿用 OpenWrt/ImmortalWrt 上游默认 `x86/64` 参数（不覆盖 `CONFIG_TARGET_OPTIONS`，避免向裸机 GRUB 注入 SSE/SIMD 指令并保证全 x86_64 物理机/PVE 兼容；内核与 OpenSSL 仍通过运行时 CPUID 自动启用 AES-NI），开启 `ccache`。
 - **镜像输出**：同时生成 Legacy BIOS/MBR（`*squashfs-combined.img.gz`）与 UEFI/GPT（`*squashfs-combined-efi.img.gz`）SquashFS 双镜像，GRUB 菜单超时 `3s`，根分区默认 `1024 MiB`。
-- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、LuCI HTTPS（`luci-ssl-openssl`）+ Argon / Footstrap / Bootstrap 主题 + 中文语言包、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`smartmontools`、`lsblk`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
+- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、LuCI HTTPS（`luci-ssl-openssl`）+ Argon / Bootstrap 主题 + 中文语言包、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`smartmontools`、`lsblk`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
 
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
