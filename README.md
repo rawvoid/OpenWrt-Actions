@@ -24,7 +24,7 @@ OpenWrt-Actions/
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       └── etc/
 │           └── uci-defaults/
-│               └── 99-z0-common           # 通用初始化（上海时区、中文、Argon 默认主题）
+│               └── 99-z0-common           # 通用初始化（时区、NTP 服务器、USTC apk 镜像源）
 ├── devices/
 │   ├── n3160-i210/                        # Intel N3160 + I210 纯有线主路由（ImmortalWrt）
 │   │   ├── device.env                     # 上游源、版本标签、目标路径与产物匹配规则

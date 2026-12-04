@@ -290,7 +290,13 @@ run_negative_fixture "GRUB_TIMEOUT=0" "${tmp_dir}/bad_grub_timeout.config"
 grep -vxF 'CONFIG_GRUB_IMAGES=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_legacy_grub.config"
 run_negative_fixture "missing CONFIG_GRUB_IMAGES" "${tmp_dir}/missing_legacy_grub.config"
 
+grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_zh_hans.config"
+run_negative_fixture "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/missing_zh_hans.config"
+
 for bad_sym in \
+  "CONFIG_FEED_video=y" \
+  "CONFIG_PACKAGE_default-settings-chn=y" \
+  "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_kmod-mac80211=y" \
   "CONFIG_PACKAGE_wpad-basic-openssl=y" \
   "CONFIG_PACKAGE_luci-compat=y" \
@@ -338,7 +344,13 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing -Os flag" "$
 sed 's/-mcpu=cortex-a53+crc+crypto/-march=silvermont/' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_bad_cpu.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "wrong x86 arch" "${tmp_dir}/ax6_bad_cpu.config"
 
+grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_zh_hans.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/ax6_missing_zh_hans.config"
+
 for bad_sym in \
+  "CONFIG_FEED_video=y" \
+  "CONFIG_PACKAGE_default-settings-chn=y" \
+  "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
   "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
   "CONFIG_PACKAGE_luci-compat=y" \
@@ -373,6 +385,9 @@ run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing 512M NSS
 grep -vxF 'CONFIG_PACKAGE_kmod-nft-tproxy=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_tproxy.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing kmod-nft-tproxy" "${tmp_dir}/ax6_nss_no_tproxy.config"
 
+grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_zh_hans.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/ax6_nss_missing_zh_hans.config"
+
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
   "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
@@ -380,6 +395,9 @@ for bad_sym in \
   "CONFIG_ATH11K_MEM_PROFILE_1G=y" \
   "CONFIG_FEED_nss_packages=y" \
   "CONFIG_FEED_sqm_scripts_nss=y" \
+  "CONFIG_FEED_video=y" \
+  "CONFIG_PACKAGE_default-settings-chn=y" \
+  "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_automount=y" \
   "CONFIG_PACKAGE_block-mount=y" \
   "CONFIG_PACKAGE_losetup=y" \

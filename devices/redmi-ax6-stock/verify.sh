@@ -58,17 +58,17 @@ opt_line="$(grep -E '^CONFIG_TARGET_OPTIMIZATION=' "$CONFIG_FILE" || true)"
 if [ -z "$opt_line" ]; then
   fail "Missing CONFIG_TARGET_OPTIMIZATION"
 else
-  if printf '%s' "$opt_line" | grep -q -- '-mcpu=cortex-a53+crc+crypto'; then
+  if grep -q -- '-mcpu=cortex-a53+crc+crypto' <<< "$opt_line"; then
     pass "CONFIG_TARGET_OPTIMIZATION includes -mcpu=cortex-a53+crc+crypto"
   else
     fail "CONFIG_TARGET_OPTIMIZATION missing -mcpu=cortex-a53+crc+crypto: $opt_line"
   fi
-  if printf '%s' "$opt_line" | grep -q -- '-Os'; then
+  if grep -q -- '-Os' <<< "$opt_line"; then
     pass "CONFIG_TARGET_OPTIMIZATION uses compact -Os for stock NAND"
   else
     fail "CONFIG_TARGET_OPTIMIZATION missing -Os: $opt_line"
   fi
-  if printf '%s' "$opt_line" | grep -Eq '(-O3|-march=silvermont|-mavx)'; then
+  if grep -Eq '(-O3|-march=silvermont|-mavx)' <<< "$opt_line"; then
     fail "CONFIG_TARGET_OPTIMIZATION contains unsupported/disallowed flag: $opt_line"
   else
     pass "CONFIG_TARGET_OPTIMIZATION avoids -O3/x86 flags"
@@ -118,7 +118,6 @@ required_packages=(
   luci
   luci-ssl-openssl
   luci-theme-bootstrap
-  default-settings-chn
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
   luci-i18n-package-manager-zh-cn
@@ -132,12 +131,17 @@ required_packages=(
   vim
 )
 
+require_cfg "CONFIG_LUCI_LANG_zh_Hans"
+
 for pkg in "${required_packages[@]}"; do
   require_cfg "CONFIG_PACKAGE_${pkg}"
 done
 
 # 4. Forbidden stripped defaults, unused hardware drivers, legacy Lua LuCI & conflicting packages
 forbidden_symbols=(
+  CONFIG_FEED_video
+  CONFIG_PACKAGE_default-settings-chn
+  CONFIG_PACKAGE_default-settings
   CONFIG_TARGET_ROOTFS_INITRAMFS
   CONFIG_PACKAGE_automount
   CONFIG_PACKAGE_block-mount

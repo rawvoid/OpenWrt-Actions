@@ -1,6 +1,6 @@
 #!/bin/sh
 # Device-specific first-boot configuration for redmi-ax6-stock-nss.
-# Runs after 99-default-settings* and 99-z0-common.
+# Runs after 99-z0-common and any upstream uci-defaults.
 # Per Qualcomm NSS guidelines, Packet Steering and kernel Flow Offloading MUST
 # remain disabled so NSS ECM + Wi-Fi Offload handle forwarding without conflict.
 

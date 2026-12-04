@@ -1,29 +1,25 @@
 #!/bin/sh
 # Common first-boot defaults shared across all devices and OpenWrt flavors.
-# Named 99-z0-common so ASCII sort order runs it after ImmortalWrt's
-# 99-default-settings and 99-default-settings-chinese.
+# Named 99-z0-common so ASCII sort order runs it after any upstream defaults.
 
 if uci -q get system.@system[0] >/dev/null 2>&1; then
-  uci -q set system.@system[0].zonename='Asia/Shanghai'
-  uci -q set system.@system[0].timezone='CST-8'
+  uci -q set system.@system[0].zonename='Asia/Singapore'
+  uci -q set system.@system[0].timezone='<+08>-8'
 fi
 
-# Prevent ImmortalWrt's 99-default-settings from reverting language if re-run.
-if uci -q get system.@imm_init[0] >/dev/null 2>&1; then
-  uci -q set system.@imm_init[0].lang='1'
+if uci -q get system.ntp >/dev/null 2>&1; then
+  uci -q delete system.ntp.server
+  uci -q add_list system.ntp.server='pool.ntp.org'
+  uci -q add_list system.ntp.server='ntp.aliyun.com'
+  uci -q add_list system.ntp.server='cn.pool.ntp.org'
+  uci -q add_list system.ntp.server='time.cloudflare.com'
+  uci -q add_list system.ntp.server='time.apple.com'
 fi
 
 uci -q commit system 2>/dev/null || true
 
-if [ -f /etc/config/luci ]; then
-  uci -q set luci.main.lang='zh_cn'
-
-  if [ -d /www/luci-static/argon ]; then
-    uci -q set luci.themes.Argon='/luci-static/argon'
-    uci -q set luci.main.mediaurlbase='/luci-static/argon'
-  fi
-
-  uci -q commit luci 2>/dev/null || true
+if [ -f /etc/apk/repositories.d/distfeeds.list ]; then
+  sed -i 's,https://downloads\.immortalwrt\.org,https://mirrors.ustc.edu.cn/immortalwrt,g' /etc/apk/repositories.d/distfeeds.list
 fi
 
 exit 0

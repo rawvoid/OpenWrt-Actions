@@ -1,6 +1,6 @@
 #!/bin/sh
 # Device-specific first-boot configuration for n3160-i210.
-# Runs after 99-default-settings* and 99-z0-common.
+# Runs after 99-z0-common and any upstream uci-defaults.
 
 # Disable global packet_steering so our WAN-only RPS + 1:1 XPS policy in
 # /etc/init.d/n3160-tune is never overwritten by netifd's packet_steering.

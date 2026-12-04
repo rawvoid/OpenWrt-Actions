@@ -76,6 +76,8 @@ require_cfg_exact "CONFIG_TARGET_ROOTFS_PARTSIZE=1024"
 require_cfg "CONFIG_DEVEL"
 require_cfg "CONFIG_CCACHE"
 forbid_cfg "CONFIG_TARGET_OPTIONS"
+forbid_cfg "CONFIG_FEED_video"
+require_cfg "CONFIG_LUCI_LANG_zh_Hans"
 
 # 3. Required hardware drivers, kernel modules & packages
 required_packages=(
@@ -153,6 +155,8 @@ forbid_cfg_regex "wireless/Wi-Fi" \
   '^CONFIG_PACKAGE_(kmod-mac80211|kmod-cfg80211|wireless-regdb|iw|iw-full|iwinfo|wpad.*|hostapd.*|wpa-supplicant.*)=y$'
 
 forbidden_symbols=(
+  CONFIG_PACKAGE_default-settings-chn
+  CONFIG_PACKAGE_default-settings
   CONFIG_PACKAGE_luci-compat
   CONFIG_PACKAGE_luci-lua-runtime
   CONFIG_PACKAGE_ethtool
