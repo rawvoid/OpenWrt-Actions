@@ -9,11 +9,10 @@ fi
 
 if uci -q get system.ntp >/dev/null 2>&1; then
   uci -q delete system.ntp.server
-  uci -q add_list system.ntp.server='pool.ntp.org'
   uci -q add_list system.ntp.server='ntp.aliyun.com'
-  uci -q add_list system.ntp.server='cn.pool.ntp.org'
   uci -q add_list system.ntp.server='time.cloudflare.com'
   uci -q add_list system.ntp.server='time.apple.com'
+  uci -q add_list system.ntp.server='cn.pool.ntp.org'
 fi
 
 uci -q commit system 2>/dev/null || true
