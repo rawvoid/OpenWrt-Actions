@@ -115,7 +115,6 @@ required_packages=(
   wireguard-tools
   kmod-wireguard
   luci-app-zerotier
-  luci-theme-argon
   luci-theme-bootstrap
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
