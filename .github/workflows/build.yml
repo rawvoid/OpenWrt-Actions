@@ -242,6 +242,16 @@ jobs:
             echo "No verify.sh found for ${DEVICE_NAME}; skipping verification."
           fi
 
+      - name: Install Vantage APK signing key
+        if: ${{ env.PKG_MANAGER == 'apk' }}
+        run: |
+          if grep -qxF 'CONFIG_PACKAGE_luci-theme-vantage=y' openwrt/.config || \
+             grep -qxF 'CONFIG_PACKAGE_luci-app-vantage=y' openwrt/.config; then
+            ./scripts/fetch-vantage-key.sh install openwrt/files/etc/apk/keys/vantage-signing.pem
+          else
+            echo "Vantage packages not selected; skipping APK signing key installation."
+          fi
+
       - name: Setup tmate SSH debug session
         if: ${{ inputs.ssh_debug }}
         uses: mxschmitt/action-tmate@v3

@@ -77,6 +77,7 @@ require_cfg "CONFIG_DEVEL"
 require_cfg "CONFIG_CCACHE"
 forbid_cfg "CONFIG_TARGET_OPTIONS"
 forbid_cfg "CONFIG_FEED_video"
+forbid_cfg "CONFIG_FEED_vantage"
 require_cfg "CONFIG_LUCI_LANG_zh_Hans"
 
 # 3. Required hardware drivers, kernel modules & packages
@@ -118,6 +119,10 @@ required_packages=(
   kmod-wireguard
   luci-app-zerotier
   luci-theme-bootstrap
+  luci-theme-vantage
+  luci-i18n-vantage-theme-zh-cn
+  luci-app-vantage
+  luci-i18n-vantage-zh-cn
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
   luci-i18n-package-manager-zh-cn

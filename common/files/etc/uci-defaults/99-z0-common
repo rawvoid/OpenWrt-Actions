@@ -21,4 +21,20 @@ if [ -f /etc/apk/repositories.d/distfeeds.list ]; then
   sed -i 's,https://downloads\.immortalwrt\.org,https://mirrors.ustc.edu.cn/immortalwrt,g' /etc/apk/repositories.d/distfeeds.list
 fi
 
+if [ -d /www/luci-static/vantage ] && uci -q get luci.main >/dev/null 2>&1; then
+  uci -q get luci.themes >/dev/null 2>&1 || uci -q set luci.themes=internal
+  uci -q set luci.themes.Vantage='/luci-static/vantage'
+  uci -q set luci.main.mediaurlbase='/luci-static/vantage'
+  uci -q commit luci 2>/dev/null || true
+fi
+
+vantage_feed='https://anothadev.github.io/luci-theme-vantage/25.12/packages.adb'
+if [ -f /etc/apk/keys/vantage-signing.pem ]; then
+  mkdir -p /etc/apk/repositories.d
+  touch /etc/apk/repositories.d/customfeeds.list
+  if ! grep -qxF "$vantage_feed" /etc/apk/repositories.d/customfeeds.list; then
+    printf '%s\n' "$vantage_feed" >> /etc/apk/repositories.d/customfeeds.list
+  fi
+fi
+
 exit 0

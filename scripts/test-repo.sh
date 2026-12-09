@@ -33,6 +33,7 @@ require_tool sh
 require_tool bash
 require_tool shellcheck
 require_tool python3
+require_tool curl
 
 # 1. Check LF line endings across all repository files
 log_section "Checking LF line endings"
@@ -223,6 +224,16 @@ for dev_dir in devices/*; do
   else
     fail "Invalid or incomplete device.env in ${dev_dir}"
   fi
+
+  if [ -f "${dev_dir}/seed.config" ] && \
+     grep -Eq '^CONFIG_PACKAGE_luci-(theme|app)-vantage=y$' "${dev_dir}/seed.config"; then
+    if [ -f "${dev_dir}/feeds.conf.append" ] && \
+       grep -Eq '^src-git[[:space:]]+vantage[[:space:]]+https://github\.com/anothaDev/luci-theme-vantage\.git' "${dev_dir}/feeds.conf.append"; then
+      pass "Vantage feed configured in ${dev_dir}/feeds.conf.append"
+    else
+      fail "Missing or invalid Vantage feed in ${dev_dir}/feeds.conf.append"
+    fi
+  fi
 done
 
 # 7. Syntax check and ShellCheck for target (POSIX sh) and host (bash) scripts
@@ -293,8 +304,15 @@ run_negative_fixture "missing CONFIG_GRUB_IMAGES" "${tmp_dir}/missing_legacy_gru
 grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_zh_hans.config"
 run_negative_fixture "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/missing_zh_hans.config"
 
+grep -vxF 'CONFIG_PACKAGE_luci-theme-vantage=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_theme.config"
+run_negative_fixture "missing luci-theme-vantage" "${tmp_dir}/missing_vantage_theme.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_app.config"
+run_negative_fixture "missing luci-app-vantage" "${tmp_dir}/missing_vantage_app.config"
+
 for bad_sym in \
   "CONFIG_FEED_video=y" \
+  "CONFIG_FEED_vantage=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_kmod-mac80211=y" \
@@ -347,8 +365,15 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "wrong x86 arch" "${t
 grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_zh_hans.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/ax6_missing_zh_hans.config"
 
+grep -vxF 'CONFIG_PACKAGE_luci-theme-vantage=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_theme.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-theme-vantage" "${tmp_dir}/ax6_missing_vantage_theme.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_app.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_missing_vantage_app.config"
+
 for bad_sym in \
   "CONFIG_FEED_video=y" \
+  "CONFIG_FEED_vantage=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
@@ -388,6 +413,12 @@ run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing kmod-nft
 grep -vxF 'CONFIG_LUCI_LANG_zh_Hans=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_zh_hans.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing CONFIG_LUCI_LANG_zh_Hans" "${tmp_dir}/ax6_nss_missing_zh_hans.config"
 
+grep -vxF 'CONFIG_PACKAGE_luci-theme-vantage=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_theme.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-theme-vantage" "${tmp_dir}/ax6_nss_missing_vantage_theme.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_app.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_nss_missing_vantage_app.config"
+
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
   "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
@@ -396,6 +427,7 @@ for bad_sym in \
   "CONFIG_FEED_nss_packages=y" \
   "CONFIG_FEED_sqm_scripts_nss=y" \
   "CONFIG_FEED_video=y" \
+  "CONFIG_FEED_vantage=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_automount=y" \
@@ -551,6 +583,66 @@ if ./scripts/configure-lan-ip.sh apply "$mock_bad_cg_file" "10.11.1.1" >/dev/nul
   fail "configure-lan-ip.sh should fail when config_generate lacks LAN IP pattern"
 else
   pass "configure-lan-ip.sh fails clearly when config_generate lacks LAN IP pattern"
+fi
+
+# 11. Unit-test scripts/fetch-vantage-key.sh (PEM validation, SHA-256 pinning & offline install)
+log_section "Unit-testing scripts/fetch-vantage-key.sh"
+mock_pub_key="${tmp_dir}/mock-vantage-signing.pem"
+cat > "$mock_pub_key" <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+-----END PUBLIC KEY-----
+EOF
+mock_pub_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_pub_key")"
+bad_sha="0000000000000000000000000000000000000000000000000000000000000000"
+
+if ./scripts/fetch-vantage-key.sh verify "$mock_pub_key" "$mock_pub_sha" >/dev/null 2>&1; then
+  pass "fetch-vantage-key.sh verifies valid PEM public key with matching SHA-256"
+else
+  fail "fetch-vantage-key.sh rejected valid PEM public key"
+fi
+
+if ./scripts/fetch-vantage-key.sh verify "$mock_pub_key" "$bad_sha" >/dev/null 2>&1; then
+  fail "fetch-vantage-key.sh failed to reject mismatched SHA-256"
+else
+  pass "fetch-vantage-key.sh rejects mismatched SHA-256"
+fi
+
+mock_non_pem="${tmp_dir}/not-a-key.txt"
+printf 'plain text not a pem key\n' > "$mock_non_pem"
+mock_non_pem_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_non_pem")"
+if ./scripts/fetch-vantage-key.sh verify "$mock_non_pem" "$mock_non_pem_sha" >/dev/null 2>&1; then
+  fail "fetch-vantage-key.sh failed to reject non-PEM content"
+else
+  pass "fetch-vantage-key.sh rejects non-PEM content"
+fi
+
+mock_priv_key="${tmp_dir}/fake-private.pem"
+printf -- '-----BEGIN %s-----\nfake\n-----END %s-----\n' "PRIVATE KEY" "PRIVATE KEY" > "$mock_priv_key"
+mock_priv_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_priv_key")"
+if ./scripts/fetch-vantage-key.sh verify "$mock_priv_key" "$mock_priv_sha" >/dev/null 2>&1; then
+  fail "fetch-vantage-key.sh failed to reject private key material"
+else
+  pass "fetch-vantage-key.sh rejects private key material"
+fi
+
+mock_installed_key="${tmp_dir}/rootfs/etc/apk/keys/vantage-signing.pem"
+if ./scripts/fetch-vantage-key.sh install "$mock_installed_key" "file://${mock_pub_key}" "$mock_pub_sha" >/dev/null && \
+  [ -f "$mock_installed_key" ] && \
+  cmp -s "$mock_pub_key" "$mock_installed_key" && \
+  python3 -c 'import os, sys; sys.exit(0 if (os.stat(sys.argv[1]).st_mode & 0o777) == 0o644 else 1)' "$mock_installed_key"; then
+  pass "fetch-vantage-key.sh installs verified key with 0644 permissions"
+else
+  fail "fetch-vantage-key.sh failed offline install test"
+fi
+
+mock_rejected_dest="${tmp_dir}/rootfs/etc/apk/keys/should-not-exist.pem"
+if ./scripts/fetch-vantage-key.sh install "$mock_rejected_dest" "file://${mock_pub_key}" "$bad_sha" >/dev/null 2>&1 || \
+  [ -e "$mock_rejected_dest" ]; then
+  fail "fetch-vantage-key.sh should fail and leave no file when SHA-256 mismatches"
+else
+  pass "fetch-vantage-key.sh leaves no destination file on SHA-256 mismatch"
 fi
 
 printf '\n=== Repository check finished with %d failure(s) ===\n' "$failures"

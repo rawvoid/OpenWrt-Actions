@@ -85,6 +85,7 @@ forbid_cfg "CONFIG_ATH11K_MEM_PROFILE_1G"
 forbid_cfg "CONFIG_FEED_nss_packages"
 forbid_cfg "CONFIG_FEED_sqm_scripts_nss"
 forbid_cfg "CONFIG_FEED_video"
+forbid_cfg "CONFIG_FEED_vantage"
 
 # 4. Required NSS drivers, Wi-Fi 6, primary router plugins & utilities
 required_packages=(
@@ -138,6 +139,10 @@ required_packages=(
   luci
   luci-ssl-openssl
   luci-theme-bootstrap
+  luci-theme-vantage
+  luci-i18n-vantage-theme-zh-cn
+  luci-app-vantage
+  luci-i18n-vantage-zh-cn
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
   luci-i18n-package-manager-zh-cn

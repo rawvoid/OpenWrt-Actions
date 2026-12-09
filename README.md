@@ -19,15 +19,17 @@ OpenWrt-Actions/
 ├── scripts/
 │   ├── collect-artifacts.sh               # 固件收集、SHA256 校验与 Release Notes 生成
 │   ├── configure-lan-ip.sh                # 默认 LAN IP 合法性校验与 config_generate 注入
+│   ├── fetch-vantage-key.sh               # 构建期下载并校验 Vantage 官方 APK 签名公钥（SHA-256 锁定）
 │   └── test-repo.sh                       # 仓库一致性、脚本静态检查与单元测试
 ├── common/
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       └── etc/
 │           └── uci-defaults/
-│               └── 99-z0-common           # 通用初始化（时区、NTP 服务器、USTC apk 镜像源）
+│               └── 99-z0-common           # 通用初始化（时区、NTP、USTC apk 镜像源、Vantage 默认主题与签名源）
 ├── devices/
 │   ├── n3160-i210/                        # Intel N3160 + I210 纯有线主路由（ImmortalWrt）
 │   │   ├── device.env                     # 上游源、版本标签、目标路径与产物匹配规则
+│   │   ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed（源码编进固件）
 │   │   ├── seed.config                    # 该设备完全独立的差异配置（不做多文件拼接）
 │   │   ├── verify.sh                      # 编译前 .config 正反向 Fail-Fast 校验脚本
 │   │   └── files/                         # 设备专属预置文件（后拷入，可覆盖 common）
@@ -40,11 +42,13 @@ OpenWrt-Actions/
 │   │               └── 99-z9-device       # 禁用 packet_steering 与 autocore 启动脚本冲突
 │   ├── redmi-ax6-stock/                   # Redmi AX6 原厂分区无线主路由（纯官方 ImmortalWrt）
 │   │   ├── device.env                     # immortalwrt/immortalwrt v25.12.2，默认 LAN IP 192.168.10.1
+│   │   ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed
 │   │   ├── seed.config                    # 精简主路由配置（标准 SQM/CAKE，无 NSS）
 │   │   ├── verify.sh                      # 原厂分区防砖护栏 + 精简包校验
 │   │   └── files/etc/sysctl.d/99-router.conf
 │   └── redmi-ax6-stock-nss/               # Redmi AX6 原厂分区满血 NSS 主路由（LiBwrt）
 │       ├── device.env                     # LiBwrt/LibWrt v25.12.2，默认 LAN IP 192.168.10.1
+│       ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed
 │       ├── seed.config                    # 满血 NSS（512M 内存档案 + Wi-Fi Offload + NSS SQM）
 │       ├── verify.sh                      # 原厂分区 + 512M NSS/ath11k 内存护栏 + 精简包校验
 │       └── files/
@@ -76,7 +80,7 @@ OpenWrt-Actions/
 - **固件基线**：ImmortalWrt `v25.12.2`（Linux `6.12`，`firewall4` / `nftables`，`apk` 包管理）。
 - **编译优化**：沿用 OpenWrt/ImmortalWrt 上游默认 `x86/64` 参数（不覆盖 `CONFIG_TARGET_OPTIONS`，避免向裸机 GRUB 注入 SSE/SIMD 指令并保证全 x86_64 物理机/PVE 兼容；内核与 OpenSSL 仍通过运行时 CPUID 自动启用 AES-NI），开启 `ccache`。
 - **镜像输出**：同时生成 Legacy BIOS/MBR（`*squashfs-combined.img.gz`）与 UEFI/GPT（`*squashfs-combined-efi.img.gz`）SquashFS 双镜像，GRUB 菜单超时 `3s`，根分区默认 `1024 MiB`。
-- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、纯现代 JS / ucode LuCI HTTPS（`luci-ssl-openssl` + Bootstrap 主题 + 中文语言包，禁止 `luci-compat` / `luci-lua-runtime`）、磁盘分区与原生挂载点管理（`parted`、`e2fsprogs`、`blkid`、`block-mount`、`lsblk`、`smartmontools`）、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
+- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`，支持 Redirect + TProxy / TUN 模式）、纯现代 JS / ucode LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文语言包 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源，禁止 `luci-compat` / `luci-lua-runtime`）、磁盘分区与原生挂载点管理（`parted`、`e2fsprogs`、`blkid`、`block-mount`、`lsblk`、`smartmontools`）、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`jq`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
 
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
@@ -132,6 +136,13 @@ ubus call system watchdog
 sysctl kernel.panic net.ipv4.tcp_congestion_control \
   net.netfilter.nf_conntrack_max net.core.netdev_max_backlog \
   net.core.netdev_budget
+
+# 8. 检查 Vantage 默认主题与官方签名 apk 源（后续可定向在线升级 Vantage，切勿盲跑全局 apk upgrade）
+uci -q get luci.main.mediaurlbase
+ls -l /etc/apk/keys/vantage-signing.pem
+cat /etc/apk/repositories.d/customfeeds.list
+# 在线升级 Vantage：
+# apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
 ```
 
 ---
@@ -149,7 +160,7 @@ sysctl kernel.panic net.ipv4.tcp_congestion_control \
 - **硬件平台**：Qualcomm IPQ8071A（4 核 Cortex-A53 1.4 GHz，支持 ARMv8 CRC/AES/SHA）、512 MiB RAM、128 MiB NAND（原厂双分区 `rootfs` / `rootfs_1` 各 35.75 MiB）、QCN5024（2.4G）+ QCN5054（5G）Wi-Fi 6，无 USB 接口。
 - **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`。
 - **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）。
-- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Bootstrap 主题 + 中文）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
+- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-inet-diag` / `kmod-tun`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
 - **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像、禁止老旧 Lua LuCI 兼容层（`luci-compat` / `luci-lua-runtime`），并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
 
 ### 刷机与使用注意事项
@@ -174,6 +185,13 @@ lsmod | grep -E 'qca_nss|ecm'
 cat /sys/module/ath11k/parameters/nss_offload
 uci -q get network.globals.packet_steering
 uci -q get firewall.@defaults[0].flow_offloading
+
+# 4. 验证 Vantage 默认主题与官方签名 apk 源（后续仅定向升级 Vantage，避免全局 apk upgrade 破坏 NSS/占用闪存）
+uci -q get luci.main.mediaurlbase
+ls -l /etc/apk/keys/vantage-signing.pem
+cat /etc/apk/repositories.d/customfeeds.list
+# 在线升级 Vantage：
+# apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
 ```
 
 ---
