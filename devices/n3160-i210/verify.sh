@@ -149,6 +149,7 @@ required_packages=(
   e2fsprogs
   block-mount
   jq
+  python3
 )
 
 for pkg in "${required_packages[@]}"; do
