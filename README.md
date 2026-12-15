@@ -103,13 +103,13 @@ logread -e n3160-tune
 cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver
 cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 
-# 3. 检查 Intel I210 驱动、Ring Buffer（RX/TX 1024）与 EEE（Disabled）
+# 3. 检查 Intel I210 驱动、Ring Buffer（RX/TX 1024）与 EEE（disabled）
 for eth in /sys/class/net/eth*; do
   dev="${eth##*/}"
   echo "=== $dev ==="
   ethtool -i "$dev" | grep -E 'driver|version'
-  ethtool -g "$dev" | sed -n '/Current hardware settings:/,$p'
-  ethtool --show-eee "$dev" 2>/dev/null || true
+  ethtool --json -g "$dev" 2>/dev/null || ethtool -g "$dev"
+  ethtool --json --show-eee "$dev" 2>/dev/null || ethtool --show-eee "$dev" 2>/dev/null || true
 done
 
 # 4. 检查 1:1 IRQ/XPS 同核对齐与 WAN 单口纯 RPS / LAN 纯硬件 RSS 状态

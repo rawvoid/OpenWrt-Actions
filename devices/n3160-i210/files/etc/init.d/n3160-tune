@@ -82,22 +82,68 @@ resolve_wan_if() {
   return 1
 }
 
+get_ring_pair() {
+  _grp_dev="$1"
+  if _grp_json="$(ethtool --json -g "$_grp_dev" 2>/dev/null)" && [ -n "$_grp_json" ]; then
+    _grp_val="$(printf '%s\n' "$_grp_json" | awk '
+      match($0, /"rx"[[:space:]]*:[[:space:]]*[0-9]+/) {
+        s = substr($0, RSTART, RLENGTH); sub(/^.*:[[:space:]]*/, "", s); rx = s
+      }
+      match($0, /"tx"[[:space:]]*:[[:space:]]*[0-9]+/) {
+        s = substr($0, RSTART, RLENGTH); sub(/^.*:[[:space:]]*/, "", s); tx = s
+      }
+      END {
+        if (rx != "" || tx != "") printf "%s/%s\n", (rx != "" ? rx : "?"), (tx != "" ? tx : "?")
+      }
+    ')"
+    if [ -n "$_grp_val" ]; then
+      printf '%s\n' "$_grp_val"
+      return 0
+    fi
+  fi
+
+  # Fallback for ethtool without --json (handles classic headers and 6.15 headerless output).
+  ethtool -g "$_grp_dev" 2>/dev/null | awk '
+    /^Current hardware settings:/ { cur = 1; next }
+    $1 == "RX:" && $2 ~ /^[0-9]+$/ { rx_n++; rx_last = $2; if (cur && rx == "") rx = $2 }
+    $1 == "TX:" && $2 ~ /^[0-9]+$/ { tx_n++; tx_last = $2; if (cur && tx == "") tx = $2 }
+    END {
+      if (rx == "" && rx_n >= 2) rx = rx_last
+      if (tx == "" && tx_n >= 2) tx = tx_last
+      if (rx != "" || tx != "") printf "%s/%s\n", (rx != "" ? rx : "?"), (tx != "" ? tx : "?")
+    }
+  '
+}
+
+is_eee_enabled() {
+  # Matches both classic "EEE status: enabled ..." and ethtool 6.15 bare "enabled - ...".
+  ethtool --show-eee "$1" 2>/dev/null | grep -Eq '^[[:space:]]*(EEE status:[[:space:]]*)?enabled([[:space:]]|$)'
+}
+
 tune_igb_rings_and_eee() {
   _tire_devs="$1"
+  _tire_rings=""
   command -v ethtool >/dev/null 2>&1 || return 0
 
   for _dev in $_tire_devs; do
-    _cur_rx="$(ethtool -g "$_dev" 2>/dev/null | awk '/^Current hardware settings:/ {cur=1; next} cur && /^RX:/ {print $2; exit}')"
-    _cur_tx="$(ethtool -g "$_dev" 2>/dev/null | awk '/^Current hardware settings:/ {cur=1; next} cur && /^TX:/ {print $2; exit}')"
-    if [ -n "$_cur_rx" ] && [ -n "$_cur_tx" ]; then
-      if [ "$_cur_rx" != "$RING_SIZE" ] || [ "$_cur_tx" != "$RING_SIZE" ]; then
-        ethtool -G "$_dev" rx "$RING_SIZE" tx "$RING_SIZE" 2>/dev/null || true
+    _cur_ring="$(get_ring_pair "$_dev")"
+    if [ "$_cur_ring" != "${RING_SIZE}/${RING_SIZE}" ]; then
+      if ethtool -G "$_dev" rx "$RING_SIZE" tx "$RING_SIZE" 2>/dev/null; then
+        _cur_ring="$(get_ring_pair "$_dev")"
+      else
+        log_msg "Warning: failed to set ring=${RING_SIZE} on ${_dev} (current=${_cur_ring:-?/?})"
       fi
     fi
-    if ethtool --show-eee "$_dev" 2>/dev/null | grep -q "EEE status: enabled"; then
-      ethtool --set-eee "$_dev" eee off 2>/dev/null || true
+    _tire_rings="${_tire_rings}${_tire_rings:+ }${_dev}:${_cur_ring:-?/?}"
+
+    if is_eee_enabled "$_dev"; then
+      if ! ethtool --set-eee "$_dev" eee off 2>/dev/null; then
+        log_msg "Warning: failed to disable EEE on ${_dev}"
+      fi
     fi
   done
+
+  log_msg "Configured igb rings/EEE (target=${RING_SIZE}, rings='${_tire_rings:-none}')"
 }
 
 pin_queue_irq() {
@@ -198,7 +244,7 @@ reload_service() {
   if [ -n "$_igb_devs" ]; then
     tune_queues_and_rps "$_igb_devs" "$_resolved_wan"
   fi
-  log_msg "Applied tuning (igb='${_igb_devs:-none}', wan='${_resolved_wan:-none}', ring=${RING_SIZE})"
+  log_msg "Applied queue/RPS tuning (igb='${_igb_devs:-none}', wan='${_resolved_wan:-none}')"
 }
 
 service_triggers() {
