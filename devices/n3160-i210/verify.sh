@@ -94,8 +94,11 @@ required_packages=(
   kmod-tcp-bbr
   kmod-nft-tproxy
   kmod-nft-socket
+  kmod-nft-queue
   kmod-inet-diag
+  kmod-netlink-diag
   kmod-tun
+  kmod-dummy
   ppp
   ppp-mod-pppoe
   luci-proto-ppp
