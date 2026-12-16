@@ -68,8 +68,10 @@ done < <(
     -path 'devices/*/pre-defconfig.sh' -o \
     -path 'common/files/etc/uci-defaults/*' -o \
     -path 'common/files/etc/init.d/*' -o \
+    -path 'common/files/usr/sbin/*' -o \
     -path 'devices/*/files/etc/uci-defaults/*' -o \
     -path 'devices/*/files/etc/init.d/*' -o \
+    -path 'devices/*/files/usr/sbin/*' -o \
     -path 'devices/*/files/etc/rc.local' \
   \) | sort
 )
@@ -248,8 +250,10 @@ done < <(
   find common devices -type f \( \
     -path 'common/files/etc/uci-defaults/*' -o \
     -path 'common/files/etc/init.d/*' -o \
+    -path 'common/files/usr/sbin/*' -o \
     -path 'devices/*/files/etc/uci-defaults/*' -o \
     -path 'devices/*/files/etc/init.d/*' -o \
+    -path 'devices/*/files/usr/sbin/*' -o \
     -path 'devices/*/files/etc/rc.local' \
   \) | sort
 )

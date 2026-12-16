@@ -1,0 +1,956 @@
+#!/bin/sh
+# Interactive network setup wizard for OpenWrt / ImmortalWrt 25.12+ (firewall4).
+# Inspired by iStoreOS QuickStart network wizard: supports Main Router (PPPoE /
+# Upstream DHCP / Static WAN) and Bypass Router (Auto-Probe / Static / DHCP).
+#
+# Preserves device-specific tuning (packet_steering, flow_offloading, NSS, etc.).
+# Usage:
+#   net-wizard            # Interactive mode
+#   net-wizard --dry-run  # Interactive preview without writing UCI or restarting
+
+set -eu
+
+DRY_RUN=0
+BACKUP_ROOT="/tmp/net-wizard-backups"
+
+case "${1:-}" in
+  --dry-run)
+    DRY_RUN=1
+    ;;
+  -h|--help)
+    cat <<'EOF'
+用法:
+  net-wizard            启动交互式网络初始化向导（主路由 / 旁路由）
+  net-wizard --dry-run  交互式演练模式（仅预览 uci 变更，不写入配置）
+EOF
+    exit 0
+    ;;
+  "")
+    ;;
+  *)
+    printf '未知参数: %s\n用法: net-wizard [--dry-run]\n' "$1" >&2
+    exit 1
+    ;;
+esac
+
+# --- Terminal styling (auto-disabled when stdout/stderr is not a TTY) ---
+
+if [ -t 1 ] && [ -t 2 ]; then
+  C_RESET="$(printf '\033[0m')"
+  C_BOLD="$(printf '\033[1m')"
+  C_DIM="$(printf '\033[2m')"
+  C_RED="$(printf '\033[31m')"
+  C_GREEN="$(printf '\033[32m')"
+  C_YELLOW="$(printf '\033[33m')"
+  C_BLUE="$(printf '\033[34m')"
+  C_CYAN="$(printf '\033[36m')"
+else
+  C_RESET=""
+  C_BOLD=""
+  C_DIM=""
+  C_RED=""
+  C_GREEN=""
+  C_YELLOW=""
+  C_BLUE=""
+  C_CYAN=""
+fi
+
+ui_info() {
+  printf '%s[INFO]%s %s\n' "$C_CYAN" "$C_RESET" "$1"
+}
+
+ui_ok() {
+  printf '%s[OK]%s   %s\n' "$C_GREEN" "$C_RESET" "$1"
+}
+
+ui_warn() {
+  printf '%s[WARN]%s %s\n' "$C_YELLOW" "$C_RESET" "$1" >&2
+}
+
+ui_err() {
+  printf '%s[ERR]%s  %s\n' "$C_RED" "$C_RESET" "$1" >&2
+}
+
+ui_step() {
+  printf '\n%s%s▶ %s%s\n' "$C_BOLD" "$C_BLUE" "$1" "$C_RESET"
+}
+
+ui_rule() {
+  printf '%s────────────────────────────────────────────────────────%s\n' "$C_DIM" "$C_RESET"
+}
+
+# --- IPv4 / CIDR / UCI helpers ---
+
+is_valid_ipv4() {
+  ip_chk="${1:-}"
+  case "$ip_chk" in
+    *[!0-9.]*|""|.*|*.) return 1 ;;
+  esac
+  old_ifs="$IFS"
+  IFS='.'
+  # shellcheck disable=SC2086
+  set -- $ip_chk
+  IFS="$old_ifs"
+  [ "$#" -eq 4 ] || return 1
+  for oct in "$1" "$2" "$3" "$4"; do
+    case "$oct" in
+      ""|0[0-9]*) return 1 ;;
+    esac
+    [ "$oct" -ge 0 ] && [ "$oct" -le 255 ] || return 1
+  done
+  return 0
+}
+
+is_valid_dns_list() {
+  dns_chk="${1:-}"
+  [ -n "$dns_chk" ] || return 1
+  old_ifs="$IFS"
+  IFS=','
+  for item in $dns_chk; do
+    IFS="$old_ifs"
+    is_valid_ipv4 "$item" || return 1
+    IFS=','
+  done
+  IFS="$old_ifs"
+  return 0
+}
+
+prefix_to_netmask() {
+  case "${1:-}" in
+    8)  printf '255.0.0.0' ;;
+    16) printf '255.255.0.0' ;;
+    24) printf '255.255.255.0' ;;
+    25) printf '255.255.255.128' ;;
+    26) printf '255.255.255.192' ;;
+    27) printf '255.255.255.224' ;;
+    28) printf '255.255.255.240' ;;
+    29) printf '255.255.255.248' ;;
+    30) printf '255.255.255.252' ;;
+    *)  printf '255.255.255.0' ;;
+  esac
+}
+
+get_current_lan_ip() {
+  raw="$(uci -q get network.lan.ipaddr || true)"
+  # Handle space-separated list or CIDR notation (e.g. 192.168.28.239/24)
+  first="${raw%% *}"
+  printf '%s' "${first%%/*}"
+}
+
+get_current_lan_mask() {
+  mask="$(uci -q get network.lan.netmask || true)"
+  if [ -n "$mask" ]; then
+    printf '%s' "$mask"
+    return 0
+  fi
+  raw="$(uci -q get network.lan.ipaddr || true)"
+  first="${raw%% *}"
+  case "$first" in
+    */*) prefix_to_netmask "${first#*/}" ;;
+    *) printf '255.255.255.0' ;;
+  esac
+}
+
+same_subnet_24() {
+  ip_a="$1"
+  ip_b="$2"
+  is_valid_ipv4 "$ip_a" || return 1
+  is_valid_ipv4 "$ip_b" || return 1
+  [ "${ip_a%.*}" = "${ip_b%.*}" ]
+}
+
+has_wan_interfaces() {
+  uci -q get network.wan >/dev/null 2>&1 || uci -q get network.wan6 >/dev/null 2>&1
+}
+
+prompt_input() {
+  p_msg="$1"
+  p_def="${2:-}"
+  if [ -n "$p_def" ]; then
+    printf '%s%s%s [%s%s%s]: ' "$C_BOLD" "$p_msg" "$C_RESET" "$C_CYAN" "$p_def" "$C_RESET" >&2
+  else
+    printf '%s%s%s: ' "$C_BOLD" "$p_msg" "$C_RESET" >&2
+  fi
+  IFS= read -r p_ans || true
+  if [ -z "$p_ans" ]; then
+    printf '%s' "$p_def"
+  else
+    printf '%s' "$p_ans"
+  fi
+}
+
+prompt_secret() {
+  p_msg="$1"
+  printf '%s%s%s: ' "$C_BOLD" "$p_msg" "$C_RESET" >&2
+  stty -echo 2>/dev/null || true
+  IFS= read -r p_ans || true
+  stty echo 2>/dev/null || true
+  printf '\n' >&2
+  printf '%s' "$p_ans"
+}
+
+prompt_yes_no() {
+  p_msg="$1"
+  p_def="$2"
+  while :; do
+    if [ "$p_def" = "y" ]; then
+      printf '%s%s%s [%sY/n%s]: ' "$C_BOLD" "$p_msg" "$C_RESET" "$C_GREEN" "$C_RESET" >&2
+    else
+      printf '%s%s%s [%sy/N%s]: ' "$C_BOLD" "$p_msg" "$C_RESET" "$C_YELLOW" "$C_RESET" >&2
+    fi
+    IFS= read -r p_ans || true
+    [ -z "$p_ans" ] && p_ans="$p_def"
+    case "$p_ans" in
+      y|Y|yes|YES) return 0 ;;
+      n|N|no|NO) return 1 ;;
+      *) ui_warn "请输入 y 或 n。" ;;
+    esac
+  done
+}
+
+prompt_ipv4() {
+  p_msg="$1"
+  p_def="${2:-}"
+  while :; do
+    val="$(prompt_input "$p_msg" "$p_def")"
+    if is_valid_ipv4 "$val"; then
+      printf '%s' "$val"
+      return 0
+    fi
+    ui_warn "IPv4 地址格式无效，请重新输入（例如 192.168.10.2）。"
+  done
+}
+
+prompt_dns_list() {
+  p_msg="$1"
+  p_def="${2:-}"
+  while :; do
+    val="$(prompt_input "$p_msg" "$p_def")"
+    if is_valid_dns_list "$val"; then
+      printf '%s' "$val"
+      return 0
+    fi
+    ui_warn "DNS 格式无效，请输入单个 IPv4 或逗号分隔的多个 IPv4（例如 192.168.10.1,223.5.5.5）。"
+  done
+}
+
+run_uci() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  %s[dry-run]%s uci' "$C_YELLOW" "$C_RESET"
+    for arg in "$@"; do
+      printf " '%s'" "$arg"
+    done
+    printf '\n'
+  else
+    uci "$@"
+  fi
+}
+
+find_fw_zone_index() {
+  target_name="$1"
+  idx=0
+  while uci -q get "firewall.@zone[${idx}]" >/dev/null 2>&1; do
+    zname="$(uci -q get "firewall.@zone[${idx}].name" || true)"
+    if [ "$zname" = "$target_name" ]; then
+      printf '%s' "$idx"
+      return 0
+    fi
+    idx=$((idx + 1))
+  done
+  return 1
+}
+
+fw_zone_has_network() {
+  z_idx="$1"
+  net_name="$2"
+  nets="$(uci -q get "firewall.@zone[${z_idx}].network" || true)"
+  for n in $nets; do
+    [ "$n" = "$net_name" ] && return 0
+  done
+  return 1
+}
+
+get_lan_device() {
+  dev="$(uci -q get network.lan.device || true)"
+  if [ -z "$dev" ]; then
+    dev="$(uci -q get network.lan.ifname || true)"
+  fi
+  printf '%s' "${dev:-br-lan}"
+}
+
+backup_configs() {
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  ts="$(date +%Y%m%d-%H%M%S)"
+  bdir="${BACKUP_ROOT}/${ts}"
+  mkdir -p "$bdir"
+  for f in network dhcp firewall; do
+    if [ -f "/etc/config/$f" ]; then
+      cp "/etc/config/$f" "${bdir}/${f}"
+    fi
+  done
+  ui_info "已自动备份当前配置到: ${bdir}"
+}
+
+check_connectivity() {
+  chk_gw="${1:-}"
+  [ -n "$chk_gw" ] || return 0
+  command -v ping >/dev/null 2>&1 || return 0
+  sleep 2
+  if ping -c 1 -W 2 "$chk_gw" >/dev/null 2>&1; then
+    ui_ok "连通性自检通过：网关 ${chk_gw} 可达。"
+  else
+    ui_warn "连通性自检：暂未 ping 通网关 ${chk_gw}（可能仍在协商中或网关禁 ping）。"
+  fi
+}
+
+apply_services() {
+  chk_gw="${1:-}"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '\n'
+    ui_warn "[dry-run] 演练完成，未写入任何配置。"
+    return 0
+  fi
+
+  printf '\n'
+  ui_ok "UCI 配置已提交。"
+  if prompt_yes_no "是否立即重启 network / dnsmasq / odhcpd / firewall 使配置生效？（IP 变更时 SSH 将断开）" "y"; then
+    ui_info "正在重载网络服务..."
+    /etc/init.d/network restart
+    /etc/init.d/dnsmasq restart 2>/dev/null || true
+    /etc/init.d/odhcpd restart 2>/dev/null || true
+    /etc/init.d/firewall restart 2>/dev/null || true
+    ui_ok "网络服务已重载完成。"
+    check_connectivity "$chk_gw"
+  else
+    ui_info "尚未重启服务，稍后可手动执行:"
+    printf '  %s/etc/init.d/network restart && /etc/init.d/dnsmasq restart && /etc/init.d/odhcpd restart && /etc/init.d/firewall restart%s\n' "$C_DIM" "$C_RESET"
+  fi
+}
+
+show_status() {
+  lan_proto="$(uci -q get network.lan.proto || printf '未知')"
+  lan_ip="$(get_current_lan_ip)"
+  lan_mask="$(get_current_lan_mask)"
+  lan_gw="$(uci -q get network.lan.gateway || true)"
+  lan_dns="$(uci -q get network.lan.dns || true)"
+  lan_dev="$(get_lan_device)"
+  lan_dhcp_ign="$(uci -q get dhcp.lan.ignore || printf '0')"
+  lan_dhcpv4="$(uci -q get dhcp.lan.dhcpv4 || true)"
+  lan_ra="$(uci -q get dhcp.lan.ra || printf 'disabled')"
+  lan_dhcpv6="$(uci -q get dhcp.lan.dhcpv6 || printf 'disabled')"
+  lan6_proto="$(uci -q get network.lan6.proto || true)"
+
+  lan_masq="0"
+  if zidx="$(find_fw_zone_index lan)"; then
+    lan_masq="$(uci -q get "firewall.@zone[${zidx}].masq" || printf '0')"
+  fi
+
+  # Human-friendly labels
+  if [ "$lan_proto" = "dhcp" ]; then
+    lan_addr_text="DHCP 自动获取"
+  elif [ -n "$lan_ip" ]; then
+    lan_addr_text="${lan_ip} / ${lan_mask}"
+  else
+    lan_addr_text="(未设置)"
+  fi
+
+  if [ "$lan_dhcp_ign" = "1" ] && [ "$lan_dhcpv4" != "server" ]; then
+    dhcp_text="${C_DIM}已关闭${C_RESET}"
+  elif [ "$lan_dhcp_ign" = "1" ] && [ "$lan_dhcpv4" = "server" ]; then
+    dhcp_text="${C_YELLOW}未完全关闭${C_RESET} (ignore=1, dhcpv4=server)"
+  elif [ "$lan_dhcpv4" = "disabled" ]; then
+    dhcp_text="${C_DIM}已关闭${C_RESET} (dhcpv4=disabled)"
+  else
+    dhcp_text="${C_GREEN}已开启${C_RESET}"
+  fi
+
+  if [ "$lan_ra" = "disabled" ] && [ "$lan_dhcpv6" = "disabled" ]; then
+    if [ -n "$lan6_proto" ]; then
+      ipv6_text="广播已关闭，lan6=${lan6_proto}"
+    else
+      ipv6_text="${C_DIM}已关闭${C_RESET}"
+    fi
+  else
+    ipv6_text="${C_GREEN}已开启${C_RESET} (ra=${lan_ra}, dhcpv6=${lan_dhcpv6})"
+  fi
+
+  if [ "$lan_masq" = "1" ]; then
+    masq_text="${C_GREEN}已开启${C_RESET} (masq=1)"
+  else
+    masq_text="${C_DIM}已关闭${C_RESET} (masq=0)"
+  fi
+
+  if uci -q get network.wan >/dev/null 2>&1; then
+    wan_proto="$(uci -q get network.wan.proto || printf '未知')"
+    wan_auto="$(uci -q get network.wan.auto || printf '1')"
+    if [ "$wan_auto" = "0" ]; then
+      wan_text="${wan_proto} (${C_DIM}已停用${C_RESET})"
+    else
+      wan_text="${wan_proto} (${C_GREEN}自动启动${C_RESET})"
+    fi
+  else
+    wan_text="${C_DIM}未配置${C_RESET}"
+  fi
+
+  # Infer current role hint
+  if [ "$lan_proto" = "dhcp" ] || [ -n "$lan_gw" ]; then
+    role_text="${C_CYAN}旁路由模式${C_RESET}"
+  elif uci -q get network.wan >/dev/null 2>&1 && [ "$(uci -q get network.wan.auto || printf '1')" != "0" ]; then
+    role_text="${C_GREEN}主路由模式${C_RESET}"
+  else
+    role_text="${C_YELLOW}未指定（默认静态 LAN）${C_RESET}"
+  fi
+
+  ula_prefix="$(uci -q get network.globals.ula_prefix || true)"
+  if [ -n "$ula_prefix" ]; then
+    ula_text="${ula_prefix}"
+  else
+    ula_text="${C_DIM}已清除${C_RESET}"
+  fi
+
+  printf '\n%s%s┌────────────────── OpenWrt 网络初始化向导 ──────────────────┐%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET"
+  printf '  当前角色     : %s\n' "$role_text"
+  printf '  LAN 接口     : %s (%s) -> %s\n' "$lan_dev" "$lan_proto" "$lan_addr_text"
+  printf '  上游网关/DNS : 网关=%s | DNS=%s\n' "${lan_gw:-(无)}" "${lan_dns:-(无)}"
+  printf '  LAN DHCPv4   : %s    IPv6: %s\n' "$dhcp_text" "$ipv6_text"
+  printf '  IPv6 ULA     : %s\n' "$ula_text"
+  printf '  LAN 动态伪装 : %s\n' "$masq_text"
+  printf '  WAN 接口     : %s\n' "$wan_text"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  运行模式     : %sDRY-RUN 演练模式（不会写入配置）%s\n' "$C_YELLOW" "$C_RESET"
+  fi
+  printf '%s%s└────────────────────────────────────────────────────────────┘%s\n' "$C_BOLD" "$C_CYAN" "$C_RESET"
+}
+
+# --- Upstream DHCP probe ---
+
+probe_upstream_dhcp() {
+  PROBE_IP=""
+  PROBE_MASK=""
+  PROBE_GW=""
+  PROBE_DNS=""
+
+  if ! command -v udhcpc >/dev/null 2>&1; then
+    ui_warn "未找到 udhcpc，跳过自动探测。"
+    return 1
+  fi
+
+  lan_dev="$(get_lan_device)"
+  probe_dir="$(mktemp -d /tmp/net-wizard-probe.XXXXXX)"
+  probe_out="${probe_dir}/lease.env"
+  probe_script="${probe_dir}/hook.sh"
+
+  cat >"$probe_script" <<EOF
+#!/bin/sh
+case "\$1" in
+  bound|renew)
+    {
+      printf 'PROBE_IP=%s\n' "\${ip:-}"
+      printf 'PROBE_MASK=%s\n' "\${subnet:-}"
+      printf 'PROBE_GW=%s\n' "\${router%% *}"
+      printf 'PROBE_DNS=%s\n' "\$(printf '%s' "\${dns:-}" | tr ' ' ',')"
+    } >"${probe_out}"
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$probe_script"
+
+  printf '\n'
+  ui_info "正在通过 ${lan_dev} 探测上级主路由 DHCP（只读抓取，不修改当前网络）..."
+  udhcpc -i "$lan_dev" -q -n -t 3 -T 2 -s "$probe_script" >/dev/null 2>&1 || true
+
+  if [ -s "$probe_out" ]; then
+    # shellcheck disable=SC1090
+    . "$probe_out"
+  fi
+  rm -rf "$probe_dir"
+
+  if [ -n "$PROBE_IP" ] && [ -n "$PROBE_GW" ]; then
+    return 0
+  fi
+  return 1
+}
+
+# --- Bypass router wizard ---
+
+wizard_bypass() {
+  auto_probe="${1:-0}"
+  bp_proto="static"
+  bp_ip=""
+  bp_mask="255.255.255.0"
+  bp_gw=""
+  bp_dns=""
+  cur_ip="$(get_current_lan_ip)"
+  cur_mask="$(get_current_lan_mask)"
+  cur_gw="$(uci -q get network.lan.gateway || true)"
+
+  ui_step "1/4 配置旁路由 LAN 地址"
+
+  if [ "$auto_probe" -eq 1 ]; then
+    if probe_upstream_dhcp; then
+      ui_ok "已探测到上级主路由参数:"
+      printf '    上级网关 : %s%s%s\n' "$C_CYAN" "$PROBE_GW" "$C_RESET"
+      printf '    子网掩码 : %s\n' "${PROBE_MASK:-255.255.255.0}"
+      printf '    分配 IP  : %s\n' "$PROBE_IP"
+      printf '    上级 DNS : %s\n' "${PROBE_DNS:-$PROBE_GW}"
+
+      # Keep current IP as default if it is already in the upstream subnet
+      default_bp_ip="$PROBE_IP"
+      if [ -n "$cur_ip" ] && [ "$cur_ip" != "$PROBE_GW" ] && same_subnet_24 "$cur_ip" "$PROBE_GW"; then
+        default_bp_ip="$cur_ip"
+        printf '    %s提示：当前 IP (%s) 已与上级同网段，默认保留以免 SSH 断连。%s\n' "$C_DIM" "$cur_ip" "$C_RESET"
+      fi
+
+      printf '\n  1) 固化为静态 IP（推荐，采用探测值或自定义 IP）\n'
+      printf '  2) DHCP 客户端自动获取（需在主路由做 MAC 静态绑定）\n'
+      addr_choice="$(prompt_input "请选择地址模式" "1")"
+      case "$addr_choice" in
+        2)
+          bp_proto="dhcp"
+          ;;
+        *)
+          bp_proto="static"
+          bp_ip="$(prompt_ipv4 "旁路由静态 IP" "$default_bp_ip")"
+          bp_mask="$(prompt_ipv4 "子网掩码" "${PROBE_MASK:-255.255.255.0}")"
+          bp_gw="$(prompt_ipv4 "主路由网关 IP" "$PROBE_GW")"
+          bp_dns="$(prompt_dns_list "DNS 服务器（逗号分隔）" "${PROBE_DNS:-$bp_gw}")"
+          ;;
+      esac
+    else
+      ui_warn "未探测到上级路由 DHCP 响应（请确认 LAN 口已接入上级主路由 LAN 口）。"
+      if ! prompt_yes_no "是否转为手动输入旁路由参数？" "y"; then
+        return 0
+      fi
+      auto_probe=0
+    fi
+  fi
+
+  if [ "$auto_probe" -eq 0 ]; then
+    printf '  1) 静态 IP（推荐）\n'
+    printf '  2) DHCP 客户端自动获取（需在主路由做 MAC 静态绑定）\n'
+    addr_choice="$(prompt_input "请选择地址模式" "1")"
+    case "$addr_choice" in
+      2)
+        bp_proto="dhcp"
+        ;;
+      *)
+        bp_proto="static"
+        bp_ip="$(prompt_ipv4 "旁路由静态 IP（需与主路由同网段）" "$cur_ip")"
+        bp_mask="$(prompt_ipv4 "子网掩码" "$cur_mask")"
+        bp_gw="$(prompt_ipv4 "主路由网关 IP" "$cur_gw")"
+        bp_dns="$(prompt_dns_list "DNS 服务器（逗号分隔）" "$bp_gw")"
+        ;;
+    esac
+  fi
+
+  ui_step "2/4 配置 DHCPv4 与 IPv6"
+  if prompt_yes_no "关闭旁路由 DHCPv4 服务？（强烈推荐，由主路由统一分配）" "y"; then
+    bp_dhcp_ignore=1
+  else
+    bp_dhcp_ignore=0
+  fi
+
+  printf '  1) 关闭 LAN IPv6 广播与前缀委托（推荐，避免与主路由冲突）\n'
+  printf '  2) 关闭广播 + 启用 LAN DHCPv6 客户端（使旁路由自身获取 IPv6）\n'
+  ipv6_choice="$(prompt_input "请选择 IPv6 模式" "1")"
+  case "$ipv6_choice" in
+    2) bp_ipv6_client=1 ;;
+    *) bp_ipv6_client=0 ;;
+  esac
+
+  bp_clear_ula=0
+  cur_ula="$(uci -q get network.globals.ula_prefix || true)"
+  if [ -n "$cur_ula" ]; then
+    if prompt_yes_no "清除 IPv6 ULA-Prefix (${cur_ula})？（旁路由无需独立 ULA，推荐清除）" "y"; then
+      bp_clear_ula=1
+    fi
+  fi
+
+  ui_step "3/4 配置防火墙与接口"
+  if prompt_yes_no "开启防火墙 LAN 区域动态伪装 (masq)？（推荐，防单臂非对称路由丢包）" "y"; then
+    bp_masq=1
+  else
+    bp_masq=0
+  fi
+
+  bp_disable_wan=0
+  if has_wan_interfaces; then
+    if prompt_yes_no "停用 WAN / WAN6 自动启动？（推荐，避免单臂模式无效拨号）" "y"; then
+      bp_disable_wan=1
+    fi
+  fi
+
+  ui_step "4/4 确认即将应用的旁路由配置"
+  ui_rule
+  printf '  LAN 协议       : %s\n' "$bp_proto"
+  if [ "$bp_proto" = "static" ]; then
+    printf '  LAN IP / 掩码  : %s / %s\n' "$bp_ip" "$bp_mask"
+    printf '  主路由网关     : %s\n' "$bp_gw"
+    printf '  DNS 服务器     : %s\n' "$bp_dns"
+  else
+    printf '  LAN 参数       : 由上级主路由 DHCP 自动分配（请确保主路由已绑定 MAC）\n'
+  fi
+  printf '  LAN DHCPv4     : %s\n' "$([ "$bp_dhcp_ignore" -eq 1 ] && printf '关闭' || printf '开启')"
+  printf '  LAN IPv6       : %s\n' "$([ "$bp_ipv6_client" -eq 1 ] && printf '关闭广播 + 启用 lan6 DHCPv6 客户端' || printf '关闭广播与前缀委托')"
+  if [ -n "$cur_ula" ]; then
+    printf '  IPv6 ULA-Prefix: %s\n' "$([ "$bp_clear_ula" -eq 1 ] && printf '清除' || printf '保留 (%s)' "$cur_ula")"
+  fi
+  printf '  LAN 防火墙 masq: %s\n' "$([ "$bp_masq" -eq 1 ] && printf '开启' || printf '关闭')"
+  if has_wan_interfaces; then
+    printf '  WAN / WAN6     : %s\n' "$([ "$bp_disable_wan" -eq 1 ] && printf '停用自动启动' || printf '保持不变')"
+  fi
+  ui_rule
+
+  if ! prompt_yes_no "确认写入以上旁路由配置？" "y"; then
+    ui_warn "已取消操作。"
+    return 0
+  fi
+
+  backup_configs
+
+  run_uci -q delete network.lan.ipaddr || true
+  run_uci -q delete network.lan.netmask || true
+  run_uci -q delete network.lan.gateway || true
+  run_uci -q delete network.lan.dns || true
+  run_uci -q delete network.lan.ip6assign || true
+  run_uci set "network.lan.proto=${bp_proto}"
+  run_uci set network.lan.delegate='0'
+
+  if [ "$bp_proto" = "static" ]; then
+    run_uci set "network.lan.ipaddr=${bp_ip}"
+    run_uci set "network.lan.netmask=${bp_mask}"
+    run_uci set "network.lan.gateway=${bp_gw}"
+    old_ifs="$IFS"
+    IFS=','
+    for d in $bp_dns; do
+      [ -n "$d" ] && run_uci add_list "network.lan.dns=${d}"
+    done
+    IFS="$old_ifs"
+  fi
+
+  if [ "$bp_ipv6_client" -eq 1 ]; then
+    run_uci set network.lan6='interface'
+    run_uci set network.lan6.proto='dhcpv6'
+    run_uci set network.lan6.device='@lan'
+    run_uci set network.lan6.reqaddress='try'
+    run_uci set network.lan6.reqprefix='no'
+  else
+    if uci -q get network.lan6 >/dev/null 2>&1; then
+      run_uci -q delete network.lan6 || true
+    fi
+  fi
+
+  if [ "$bp_clear_ula" -eq 1 ]; then
+    run_uci -q delete network.globals.ula_prefix || true
+  fi
+
+  if [ "$bp_disable_wan" -eq 1 ]; then
+    if uci -q get network.wan >/dev/null 2>&1; then
+      run_uci set network.wan.auto='0'
+    fi
+    if uci -q get network.wan6 >/dev/null 2>&1; then
+      run_uci set network.wan6.auto='0'
+    fi
+  fi
+
+  run_uci set "dhcp.lan.ignore=${bp_dhcp_ignore}"
+  if [ "$bp_dhcp_ignore" -eq 1 ]; then
+    run_uci set dhcp.lan.dhcpv4='disabled'
+    run_uci -q delete dhcp.lan.force || true
+  else
+    run_uci set dhcp.lan.dhcpv4='server'
+  fi
+  run_uci set dhcp.lan.ra='disabled'
+  run_uci set dhcp.lan.dhcpv6='disabled'
+  run_uci set dhcp.lan.ndp='disabled'
+
+  if zidx="$(find_fw_zone_index lan)"; then
+    run_uci set "firewall.@zone[${zidx}].masq=${bp_masq}"
+    if [ "$bp_ipv6_client" -eq 1 ]; then
+      if ! fw_zone_has_network "$zidx" "lan6"; then
+        run_uci add_list "firewall.@zone[${zidx}].network=lan6"
+      fi
+    else
+      if fw_zone_has_network "$zidx" "lan6"; then
+        run_uci del_list "firewall.@zone[${zidx}].network=lan6"
+      fi
+    fi
+  fi
+
+  run_uci commit network
+  run_uci commit dhcp
+  run_uci commit firewall
+  apply_services "$bp_gw"
+}
+
+# --- Main router wizard ---
+
+wizard_main() {
+  wan_mode="$1"
+  cur_ip="$(get_current_lan_ip)"
+  cur_mask="$(get_current_lan_mask)"
+  [ -n "$cur_ip" ] || cur_ip="192.168.10.1"
+
+  if ! uci -q get network.wan >/dev/null 2>&1; then
+    ui_warn "当前配置中未找到 network.wan 接口（单网口设备请先在 LuCI 划分 WAN 口，或使用旁路由模式）。"
+    if ! prompt_yes_no "仍要继续配置 LAN 与 DHCP 为主路由模式吗？" "n"; then
+      return 0
+    fi
+  fi
+
+  ui_step "1/4 配置主路由 LAN 地址"
+  mn_ip="$(prompt_ipv4 "主路由 LAN IP（请勿与上级光猫/路由同网段）" "$cur_ip")"
+  mn_mask="$(prompt_ipv4 "LAN 子网掩码" "$cur_mask")"
+
+  wan_proto="dhcp"
+  wan_user=""
+  wan_secret=""
+  wan_ip=""
+  wan_mask="255.255.255.0"
+  wan_gw=""
+  wan_dns=""
+
+  ui_step "2/4 配置主路由 WAN 接入"
+  if [ "$wan_mode" = "pppoe" ]; then
+    wan_proto="pppoe"
+    while [ -z "$wan_user" ]; do
+      wan_user="$(prompt_input "宽带账号 (PPPoE)" "")"
+    done
+    while [ -z "$wan_secret" ]; do
+      wan_secret="$(prompt_secret "宽带密码（输入不回显）")"
+    done
+  else
+    printf '  1) DHCP 自动获取（推荐）\n'
+    printf '  2) 静态 IP\n'
+    w_choice="$(prompt_input "请选择 WAN 模式" "1")"
+    case "$w_choice" in
+      2)
+        wan_proto="static"
+        wan_ip="$(prompt_ipv4 "WAN 静态 IP" "")"
+        wan_mask="$(prompt_ipv4 "WAN 子网掩码" "255.255.255.0")"
+        wan_gw="$(prompt_ipv4 "上级路由网关 IP" "")"
+        wan_dns="$(prompt_dns_list "WAN DNS（逗号分隔）" "$wan_gw")"
+        ;;
+      *)
+        wan_proto="dhcp"
+        ;;
+    esac
+  fi
+
+  ui_step "3/4 配置 IPv6"
+  if prompt_yes_no "开启主路由 IPv6（WAN6 + LAN RA/DHCPv6）？" "y"; then
+    mn_ipv6=1
+  else
+    mn_ipv6=0
+  fi
+
+  mn_clear_ula=0
+  cur_ula="$(uci -q get network.globals.ula_prefix || true)"
+  if [ -n "$cur_ula" ]; then
+    if prompt_yes_no "清除 IPv6 ULA-Prefix (${cur_ula})？（透明代理/无需内网固定 IPv6 时建议清除）" "n"; then
+      mn_clear_ula=1
+    fi
+  fi
+
+  ui_step "4/4 确认即将应用的主路由配置"
+  ui_rule
+  printf '  LAN IP / 掩码  : %s / %s（开启 DHCPv4）\n' "$mn_ip" "$mn_mask"
+  printf '  WAN 模式       : %s\n' "$wan_proto"
+  if [ "$wan_proto" = "pppoe" ]; then
+    printf '  PPPoE 账号     : %s\n' "$wan_user"
+  elif [ "$wan_proto" = "static" ]; then
+    printf '  WAN IP / 网关  : %s / %s (DNS: %s)\n' "$wan_ip" "$wan_gw" "$wan_dns"
+  fi
+  printf '  IPv6 服务      : %s\n' "$([ "$mn_ipv6" -eq 1 ] && printf '开启' || printf '关闭')"
+  if [ -n "$cur_ula" ]; then
+    printf '  IPv6 ULA-Prefix: %s\n' "$([ "$mn_clear_ula" -eq 1 ] && printf '清除' || printf '保留 (%s)' "$cur_ula")"
+  fi
+  printf '  防火墙         : LAN masq=0, WAN masq=1\n'
+  ui_rule
+
+  if ! prompt_yes_no "确认写入以上主路由配置？" "y"; then
+    ui_warn "已取消操作。"
+    return 0
+  fi
+
+  backup_configs
+
+  # 1. LAN static + clean up bypass leftovers
+  run_uci set network.lan.proto='static'
+  run_uci set "network.lan.ipaddr=${mn_ip}"
+  run_uci set "network.lan.netmask=${mn_mask}"
+  run_uci -q delete network.lan.gateway || true
+  run_uci -q delete network.lan.dns || true
+  if uci -q get network.lan6 >/dev/null 2>&1; then
+    run_uci -q delete network.lan6 || true
+  fi
+
+  # 2. WAN / WAN6
+  if uci -q get network.wan >/dev/null 2>&1; then
+    run_uci set network.wan.auto='1'
+    run_uci set "network.wan.proto=${wan_proto}"
+    run_uci -q delete network.wan.ipaddr || true
+    run_uci -q delete network.wan.netmask || true
+    run_uci -q delete network.wan.gateway || true
+    run_uci -q delete network.wan.dns || true
+    run_uci -q delete network.wan.username || true
+    run_uci -q delete network.wan.password || true
+    run_uci -q delete network.wan.ipv6 || true
+    if [ "$wan_proto" = "pppoe" ]; then
+      run_uci set "network.wan.username=${wan_user}"
+      run_uci set "network.wan.password=${wan_secret}"
+      if [ "$mn_ipv6" -eq 1 ]; then
+        run_uci set network.wan.ipv6='auto'
+      else
+        run_uci set network.wan.ipv6='0'
+      fi
+    elif [ "$wan_proto" = "static" ]; then
+      run_uci set "network.wan.ipaddr=${wan_ip}"
+      run_uci set "network.wan.netmask=${wan_mask}"
+      run_uci set "network.wan.gateway=${wan_gw}"
+      old_ifs="$IFS"
+      IFS=','
+      for d in $wan_dns; do
+        [ -n "$d" ] && run_uci add_list "network.wan.dns=${d}"
+      done
+      IFS="$old_ifs"
+    fi
+  fi
+
+  # 3. IPv6 + DHCP (25.12 explicit dhcpv4='server' + PPPoE ipv6='auto')
+  run_uci set dhcp.lan.ignore='0'
+  run_uci set dhcp.lan.dhcpv4='server'
+  if [ "$mn_ipv6" -eq 1 ]; then
+    run_uci set network.lan.delegate='1'
+    if ! uci -q get network.lan.ip6assign >/dev/null 2>&1; then
+      run_uci set network.lan.ip6assign='60'
+    fi
+    if uci -q get network.wan6 >/dev/null 2>&1; then
+      if [ "$wan_proto" = "pppoe" ]; then
+        # PPPoE ipv6='auto' spawns virtual wan_6 automatically
+        run_uci set network.wan6.auto='0'
+      else
+        run_uci set network.wan6.auto='1'
+      fi
+    fi
+    run_uci set dhcp.lan.ra='server'
+    run_uci set dhcp.lan.dhcpv6='server'
+    run_uci -q delete dhcp.lan.ndp || true
+  else
+    run_uci set network.lan.delegate='0'
+    run_uci -q delete network.lan.ip6assign || true
+    if uci -q get network.wan6 >/dev/null 2>&1; then
+      run_uci set network.wan6.auto='0'
+    fi
+    run_uci set dhcp.lan.ra='disabled'
+    run_uci set dhcp.lan.dhcpv6='disabled'
+    run_uci set dhcp.lan.ndp='disabled'
+  fi
+
+  if [ "$mn_clear_ula" -eq 1 ]; then
+    run_uci -q delete network.globals.ula_prefix || true
+  fi
+
+  # 4. Firewall zones
+  if zidx="$(find_fw_zone_index lan)"; then
+    run_uci set "firewall.@zone[${zidx}].masq=0"
+    if fw_zone_has_network "$zidx" "lan6"; then
+      run_uci del_list "firewall.@zone[${zidx}].network=lan6"
+    fi
+  fi
+  if zidx="$(find_fw_zone_index wan)"; then
+    run_uci set "firewall.@zone[${zidx}].masq=1"
+  fi
+
+  run_uci commit network
+  run_uci commit dhcp
+  run_uci commit firewall
+  apply_services ""
+}
+
+# --- Backup restore ---
+
+wizard_restore() {
+  if [ ! -d "$BACKUP_ROOT" ]; then
+    printf '\n'
+    ui_warn "暂无可恢复的备份（目录不存在: ${BACKUP_ROOT}）。"
+    return 0
+  fi
+
+  count=0
+  printf '\n%s可恢复的配置备份:%s\n' "$C_BOLD" "$C_RESET"
+  for d in "${BACKUP_ROOT}"/*; do
+    [ -d "$d" ] || continue
+    count=$((count + 1))
+    printf '  %s%d)%s %s\n' "$C_CYAN" "$count" "$C_RESET" "$(basename "$d")"
+  done
+
+  if [ "$count" -eq 0 ]; then
+    ui_warn "暂无可恢复的备份。"
+    return 0
+  fi
+
+  pick="$(prompt_input "请输入要恢复的编号（0 取消）" "0")"
+  [ "$pick" = "0" ] && return 0
+
+  idx=0
+  chosen=""
+  for d in "${BACKUP_ROOT}"/*; do
+    [ -d "$d" ] || continue
+    idx=$((idx + 1))
+    if [ "$idx" = "$pick" ]; then
+      chosen="$d"
+      break
+    fi
+  done
+
+  if [ -z "$chosen" ]; then
+    ui_warn "无效编号。"
+    return 0
+  fi
+
+  if ! prompt_yes_no "确认从 $(basename "$chosen") 恢复 network / dhcp / firewall？" "n"; then
+    ui_warn "已取消恢复。"
+    return 0
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    ui_warn "[dry-run] 将从 ${chosen} 复制配置回 /etc/config/"
+    return 0
+  fi
+
+  for f in network dhcp firewall; do
+    if [ -f "${chosen}/${f}" ]; then
+      cp "${chosen}/${f}" "/etc/config/${f}"
+    fi
+  done
+  apply_services ""
+}
+
+# --- Main menu loop ---
+
+main_menu() {
+  while :; do
+    show_status
+    printf '\n%s请选择要执行的操作:%s\n' "$C_BOLD" "$C_RESET"
+    printf '  %s1)%s 配置为旁路由 - 自动探测上级路由 %s(推荐)%s\n' "$C_CYAN" "$C_RESET" "$C_GREEN" "$C_RESET"
+    printf '  %s2)%s 配置为旁路由 - 手动设置\n' "$C_CYAN" "$C_RESET"
+    printf '  %s3)%s 配置为主路由 - 宽带拨号 (PPPoE)\n' "$C_CYAN" "$C_RESET"
+    printf '  %s4)%s 配置为主路由 - 连接上级路由 (WAN DHCP / 静态 IP)\n' "$C_CYAN" "$C_RESET"
+    printf '  %s5)%s 恢复本次开机后的配置备份\n' "$C_CYAN" "$C_RESET"
+    printf '  %s0)%s 退出\n\n' "$C_DIM" "$C_RESET"
+    choice="$(prompt_input "请输入选项" "0")"
+    case "$choice" in
+      1) wizard_bypass 1 ;;
+      2) wizard_bypass 0 ;;
+      3) wizard_main "pppoe" ;;
+      4) wizard_main "upstream" ;;
+      5) wizard_restore ;;
+      0) printf '已退出。\n'; exit 0 ;;
+      *) ui_warn "无效选项，请重新输入。" ;;
+    esac
+  done
+}
+
+main_menu
