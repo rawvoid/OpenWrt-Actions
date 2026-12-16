@@ -229,11 +229,11 @@ for dev_dir in devices/*; do
 
   if [ -f "${dev_dir}/seed.config" ] && \
      grep -Eq '^CONFIG_PACKAGE_luci-(theme|app)-vantage=y$' "${dev_dir}/seed.config"; then
-    if [ -f "${dev_dir}/feeds.conf.append" ] && \
-       grep -Eq '^src-git[[:space:]]+vantage[[:space:]]+https://github\.com/anothaDev/luci-theme-vantage\.git' "${dev_dir}/feeds.conf.append"; then
-      pass "Vantage feed configured in ${dev_dir}/feeds.conf.append"
+    if [ -f common/feeds.conf.append ] && \
+       grep -Eq '^src-git[[:space:]]+vantage[[:space:]]+https://github\.com/anothaDev/luci-theme-vantage\.git;v?[0-9]+(\.[0-9]+){1,3}$' common/feeds.conf.append; then
+      pass "Pinned Vantage release feed configured in common/feeds.conf.append for ${dev_name}"
     else
-      fail "Missing or invalid Vantage feed in ${dev_dir}/feeds.conf.append"
+      fail "Missing or unpinned Vantage release feed in common/feeds.conf.append for ${dev_name}"
     fi
   fi
 done
@@ -467,6 +467,7 @@ printf 'All checks passed\n' > "${tmp_dir}/verify.log"
 # shellcheck disable=SC2016
 if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   EFFECTIVE_LAN_IP="10.11.1.1" \
+  VANTAGE_REF="v0.0.1" VANTAGE_COMMIT="10ce03d" \
   ./scripts/collect-artifacts.sh devices/n3160-i210/device.env "$mock_owrt" "$mock_out" "${tmp_dir}/verify.log" >/dev/null && \
   [ -f "${mock_out}/sha256sums" ] && \
   [ -f "${mock_out}/release-body.md" ] && \
@@ -476,8 +477,9 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   grep -q 'generic-squashfs-combined.img.gz' "${mock_out}/release-body.md" && \
   grep -q 'generic-squashfs-combined-efi.img.gz' "${mock_out}/release-body.md" && \
   grep -qF '**Target Optimization**: `-Os -pipe`' "${mock_out}/release-body.md" && \
-  grep -qF '**Default LAN IP**: `10.11.1.1`' "${mock_out}/release-body.md"; then
-  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, and release notes"
+  grep -qF '**Default LAN IP**: `10.11.1.1`' "${mock_out}/release-body.md" && \
+  grep -qF '**Vantage Feed**: `v0.0.1` (`10ce03d`)' "${mock_out}/release-body.md"; then
+  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, Vantage version, and release notes"
 else
   fail "collect-artifacts.sh synthetic run failed"
 fi

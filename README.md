@@ -22,6 +22,7 @@ OpenWrt-Actions/
 │   ├── fetch-vantage-key.sh               # 构建期下载并校验 Vantage 官方 APK 签名公钥（SHA-256 锁定）
 │   └── test-repo.sh                       # 仓库一致性、脚本静态检查与单元测试
 ├── common/
+│   ├── feeds.conf.append                  # 跨设备公共自定义 feeds（统一锁定 Vantage 正式版 Tag）
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       ├── etc/
 │       │   └── uci-defaults/
@@ -32,7 +33,6 @@ OpenWrt-Actions/
 ├── devices/
 │   ├── n3160-i210/                        # Intel N3160 + I210 纯有线主路由（ImmortalWrt）
 │   │   ├── device.env                     # 上游源、版本标签、目标路径与产物匹配规则
-│   │   ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed（源码编进固件）
 │   │   ├── seed.config                    # 该设备完全独立的差异配置（不做多文件拼接）
 │   │   ├── verify.sh                      # 编译前 .config 正反向 Fail-Fast 校验脚本
 │   │   └── files/                         # 设备专属预置文件（后拷入，可覆盖 common）
@@ -45,13 +45,11 @@ OpenWrt-Actions/
 │   │               └── 99-z9-device       # 禁用 packet_steering 与 autocore 启动脚本冲突
 │   ├── redmi-ax6-stock/                   # Redmi AX6 原厂分区无线主路由（纯官方 ImmortalWrt）
 │   │   ├── device.env                     # immortalwrt/immortalwrt v25.12.2，默认 LAN IP 192.168.10.1
-│   │   ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed
 │   │   ├── seed.config                    # 精简主路由配置（标准 SQM/CAKE，无 NSS）
 │   │   ├── verify.sh                      # 原厂分区防砖护栏 + 精简包校验
 │   │   └── files/etc/sysctl.d/99-router.conf
 │   └── redmi-ax6-stock-nss/               # Redmi AX6 原厂分区满血 NSS 主路由（LiBwrt）
 │       ├── device.env                     # LiBwrt/LibWrt v25.12.2，默认 LAN IP 192.168.10.1
-│       ├── feeds.conf.append              # 追加 Vantage 主题与仪表盘 feed
 │       ├── seed.config                    # 满血 NSS（512M 内存档案 + Wi-Fi Offload + NSS SQM）
 │       ├── verify.sh                      # 原厂分区 + 512M NSS/ath11k 内存护栏 + 精简包校验
 │       └── files/
@@ -209,7 +207,6 @@ cat /etc/apk/repositories.d/customfeeds.list
    - `verify.sh`（可选，推荐）：针对新设备的 `.config` 正反向校验脚本（`chmod +x`）。
    - `files/`（可选）：该设备专属根文件系统覆盖文件；其中 `etc/uci-defaults/` 建议使用 `99-z9-device` 命名以免与 `99-z0-common` 及上游默认脚本冲突（注意避免在 `apk` 基线下使用传统包管理命令）。
    - **可选扩展钩子**（按需放置于 `devices/<new-device>/` 根目录）：
-     - `feeds.conf.append`：在 `./scripts/feeds update` 前追加自定义 feeds。
      - `pre-defconfig.sh`（`chmod +x`）：在 `make defconfig` 前执行对源码树的定制修改。
 
 2. **注册工作流选项**：在 [.github/workflows/build.yml](.github/workflows/build.yml) 的 `inputs.device.options` 中追加一行 `- <new-device>`。

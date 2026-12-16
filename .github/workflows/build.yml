@@ -168,13 +168,24 @@ jobs:
 
       - name: Update and install feeds
         run: |
-          append_file="devices/${DEVICE_NAME}/feeds.conf.append"
-          if [ -f "$append_file" ]; then
-            cat "$append_file" >> openwrt/feeds.conf.default
+          if [ -f common/feeds.conf.append ]; then
+            if [ -s openwrt/feeds.conf.default ] && [ -n "$(tail -c 1 openwrt/feeds.conf.default)" ]; then
+              printf '\n' >> openwrt/feeds.conf.default
+            fi
+            cat common/feeds.conf.append >> openwrt/feeds.conf.default
           fi
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          if [ -d feeds/vantage/.git ]; then
+            vantage_ref="$(git -C feeds/vantage describe --tags --exact-match 2>/dev/null || true)"
+            vantage_commit="$(git -C feeds/vantage rev-parse --short HEAD)"
+            if [ -n "$vantage_ref" ]; then
+              echo "VANTAGE_REF=${vantage_ref}" >> "$GITHUB_ENV"
+            fi
+            echo "VANTAGE_COMMIT=${vantage_commit}" >> "$GITHUB_ENV"
+            echo "Checked out Vantage feed @ ${vantage_ref:-HEAD} (${vantage_commit})"
+          fi
 
       - name: Cache dl/ sources
         if: ${{ inputs.use_cache }}

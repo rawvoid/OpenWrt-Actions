@@ -91,6 +91,12 @@ if [ -f "${OPENWRT_DIR}/.config" ]; then
   fi
 fi
 
+vantage_ref="${VANTAGE_REF:-}"
+vantage_commit="${VANTAGE_COMMIT:-}"
+if [ -z "$vantage_commit" ] && [ -d "${OPENWRT_DIR}/feeds/vantage/.git" ]; then
+  vantage_commit="$(git -C "${OPENWRT_DIR}/feeds/vantage" rev-parse --short HEAD 2>/dev/null || true)"
+fi
+
 release_body="${OUTPUT_DIR}/release-body.md"
 {
   cat <<EOF
@@ -105,6 +111,13 @@ release_body="${OUTPUT_DIR}/release-body.md"
 - **Package Manager**: \`${PKG_MANAGER:-apk}\`
 - **Default LAN IP**: \`${effective_lan_ip}\`
 - **Target Optimization**: \`${target_opt}\`
+EOF
+  if [ -n "$vantage_ref" ] && [ -n "$vantage_commit" ]; then
+    printf -- "- **Vantage Feed**: \`%s\` (\`%s\`)\n" "$vantage_ref" "$vantage_commit"
+  elif [ -n "${vantage_ref}${vantage_commit}" ]; then
+    printf -- "- **Vantage Feed**: \`%s\`\n" "${vantage_ref:-$vantage_commit}"
+  fi
+  cat <<EOF
 - **Build Date (UTC)**: \`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\`
 
 ### Firmware Images & Checksums
