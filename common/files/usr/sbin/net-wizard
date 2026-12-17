@@ -11,7 +11,17 @@
 set -eu
 
 DRY_RUN=0
+UCI_DIRTY=0
 BACKUP_ROOT="/tmp/net-wizard-backups"
+
+cleanup_uci() {
+  if [ "$UCI_DIRTY" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+    uci revert network 2>/dev/null || true
+    uci revert dhcp 2>/dev/null || true
+    uci revert firewall 2>/dev/null || true
+  fi
+}
+trap cleanup_uci EXIT
 
 case "${1:-}" in
   --dry-run)
@@ -116,18 +126,23 @@ is_valid_dns_list() {
 }
 
 prefix_to_netmask() {
-  case "${1:-}" in
-    8)  printf '255.0.0.0' ;;
-    16) printf '255.255.0.0' ;;
-    24) printf '255.255.255.0' ;;
-    25) printf '255.255.255.128' ;;
-    26) printf '255.255.255.192' ;;
-    27) printf '255.255.255.224' ;;
-    28) printf '255.255.255.240' ;;
-    29) printf '255.255.255.248' ;;
-    30) printf '255.255.255.252' ;;
-    *)  printf '255.255.255.0' ;;
-  esac
+  p="${1:-24}"
+  case "$p" in *[!0-9]*|"") p=24 ;; esac
+  [ "$p" -ge 0 ] && [ "$p" -le 32 ] || p=24
+  out=""
+  for _ in 1 2 3 4; do
+    if [ "$p" -ge 8 ]; then
+      oct=255
+      p=$((p - 8))
+    elif [ "$p" -gt 0 ]; then
+      oct=$((256 - (1 << (8 - p))))
+      p=0
+    else
+      oct=0
+    fi
+    out="${out:+${out}.}${oct}"
+  done
+  printf '%s' "$out"
 }
 
 get_current_lan_ip() {
@@ -151,12 +166,20 @@ get_current_lan_mask() {
   esac
 }
 
-same_subnet_24() {
+same_subnet() {
   ip_a="$1"
   ip_b="$2"
-  is_valid_ipv4 "$ip_a" || return 1
-  is_valid_ipv4 "$ip_b" || return 1
-  [ "${ip_a%.*}" = "${ip_b%.*}" ]
+  mask="$3"
+  is_valid_ipv4 "$ip_a" && is_valid_ipv4 "$ip_b" && is_valid_ipv4 "$mask" || return 1
+  old_ifs="$IFS"
+  IFS='.'
+  # shellcheck disable=SC2086
+  set -- $ip_a $ip_b $mask
+  IFS="$old_ifs"
+  [ $(( $1 & $9 )) -eq $(( $5 & $9 )) ] &&
+  [ $(( $2 & ${10} )) -eq $(( $6 & ${10} )) ] &&
+  [ $(( $3 & ${11} )) -eq $(( $7 & ${11} )) ] &&
+  [ $(( $4 & ${12} )) -eq $(( $8 & ${12} )) ]
 }
 
 has_wan_interfaces() {
@@ -171,7 +194,10 @@ prompt_input() {
   else
     printf '%s%s%s: ' "$C_BOLD" "$p_msg" "$C_RESET" >&2
   fi
-  IFS= read -r p_ans || true
+  if ! IFS= read -r p_ans; then
+    printf '\n' >&2
+    exit 1
+  fi
   if [ -z "$p_ans" ]; then
     printf '%s' "$p_def"
   else
@@ -183,7 +209,11 @@ prompt_secret() {
   p_msg="$1"
   printf '%s%s%s: ' "$C_BOLD" "$p_msg" "$C_RESET" >&2
   stty -echo 2>/dev/null || true
-  IFS= read -r p_ans || true
+  if ! IFS= read -r p_ans; then
+    stty echo 2>/dev/null || true
+    printf '\n' >&2
+    exit 1
+  fi
   stty echo 2>/dev/null || true
   printf '\n' >&2
   printf '%s' "$p_ans"
@@ -198,7 +228,10 @@ prompt_yes_no() {
     else
       printf '%s%s%s [%sy/N%s]: ' "$C_BOLD" "$p_msg" "$C_RESET" "$C_YELLOW" "$C_RESET" >&2
     fi
-    IFS= read -r p_ans || true
+    if ! IFS= read -r p_ans; then
+      printf '\n' >&2
+      exit 1
+    fi
     [ -z "$p_ans" ] && p_ans="$p_def"
     case "$p_ans" in
       y|Y|yes|YES) return 0 ;;
@@ -238,12 +271,43 @@ run_uci() {
   if [ "$DRY_RUN" -eq 1 ]; then
     printf '  %s[dry-run]%s uci' "$C_YELLOW" "$C_RESET"
     for arg in "$@"; do
+      case "$arg" in
+        *.password=*) arg="${arg%%=*}=******" ;;
+      esac
       printf " '%s'" "$arg"
     done
     printf '\n'
   else
     uci "$@"
   fi
+}
+
+check_pending_uci() {
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  pending="$(for f in network dhcp firewall; do uci changes "$f" 2>/dev/null || true; done)"
+  [ -n "$pending" ] || return 0
+  ui_warn "检测到以下未提交的 UCI 暂存变更："
+  printf '%s\n' "$pending"
+  printf '  1) 放弃上述未提交暂存 (uci revert) 后继续\n'
+  printf '  2) 保留并随本次配置一并提交\n'
+  printf '  0) 取消返回，先自行处理\n'
+  p_act="$(prompt_input "请选择处理方式" "0")"
+  case "$p_act" in
+    1)
+      for f in network dhcp firewall; do
+        uci revert "$f" 2>/dev/null || true
+      done
+      ui_info "已放弃上述未提交暂存。"
+      return 0
+      ;;
+    2)
+      return 0
+      ;;
+    *)
+      ui_warn "已取消操作。"
+      return 1
+      ;;
+  esac
 }
 
 find_fw_zone_index() {
@@ -315,10 +379,12 @@ apply_services() {
   ui_ok "UCI 配置已提交。"
   if prompt_yes_no "是否立即重启 network / dnsmasq / odhcpd / firewall 使配置生效？（IP 变更时 SSH 将断开）" "y"; then
     ui_info "正在重载网络服务..."
-    /etc/init.d/network restart
+    trap '' HUP
+    /etc/init.d/network restart || ui_warn "network 重载返回异常，继续重载其余服务..."
     /etc/init.d/dnsmasq restart 2>/dev/null || true
     /etc/init.d/odhcpd restart 2>/dev/null || true
     /etc/init.d/firewall restart 2>/dev/null || true
+    trap - HUP
     ui_ok "网络服务已重载完成。"
     check_connectivity "$chk_gw"
   else
@@ -475,6 +541,7 @@ EOF
 # --- Bypass router wizard ---
 
 wizard_bypass() {
+  check_pending_uci || return 0
   auto_probe="${1:-0}"
   bp_proto="static"
   bp_ip=""
@@ -487,62 +554,64 @@ wizard_bypass() {
 
   ui_step "1/4 配置旁路由 LAN 地址"
 
+  def_ip="$cur_ip"
+  def_mask="$cur_mask"
+  def_gw="$cur_gw"
+  def_dns=""
+
   if [ "$auto_probe" -eq 1 ]; then
     if probe_upstream_dhcp; then
+      def_mask="${PROBE_MASK:-255.255.255.0}"
+      def_ip="$PROBE_IP"
+      def_gw="$PROBE_GW"
+      def_dns="${PROBE_DNS:-$PROBE_GW}"
+
       ui_ok "已探测到上级主路由参数:"
       printf '    上级网关 : %s%s%s\n' "$C_CYAN" "$PROBE_GW" "$C_RESET"
-      printf '    子网掩码 : %s\n' "${PROBE_MASK:-255.255.255.0}"
+      printf '    子网掩码 : %s\n' "$def_mask"
       printf '    分配 IP  : %s\n' "$PROBE_IP"
-      printf '    上级 DNS : %s\n' "${PROBE_DNS:-$PROBE_GW}"
+      printf '    上级 DNS : %s\n' "$def_dns"
 
-      # Keep current IP as default if it is already in the upstream subnet
-      default_bp_ip="$PROBE_IP"
-      if [ -n "$cur_ip" ] && [ "$cur_ip" != "$PROBE_GW" ] && same_subnet_24 "$cur_ip" "$PROBE_GW"; then
-        default_bp_ip="$cur_ip"
+      if [ -n "$cur_ip" ] && [ "$cur_ip" != "$PROBE_GW" ] && same_subnet "$cur_ip" "$PROBE_GW" "$def_mask"; then
+        def_ip="$cur_ip"
         printf '    %s提示：当前 IP (%s) 已与上级同网段，默认保留以免 SSH 断连。%s\n' "$C_DIM" "$cur_ip" "$C_RESET"
+      else
+        printf '    %s提示：%s 来自主路由 DHCP 池，建议改用池外固定 IP 或在主路由绑定 MAC。%s\n' "$C_DIM" "$PROBE_IP" "$C_RESET"
       fi
-
-      printf '\n  1) 固化为静态 IP（推荐，采用探测值或自定义 IP）\n'
-      printf '  2) DHCP 客户端自动获取（需在主路由做 MAC 静态绑定）\n'
-      addr_choice="$(prompt_input "请选择地址模式" "1")"
-      case "$addr_choice" in
-        2)
-          bp_proto="dhcp"
-          ;;
-        *)
-          bp_proto="static"
-          bp_ip="$(prompt_ipv4 "旁路由静态 IP" "$default_bp_ip")"
-          bp_mask="$(prompt_ipv4 "子网掩码" "${PROBE_MASK:-255.255.255.0}")"
-          bp_gw="$(prompt_ipv4 "主路由网关 IP" "$PROBE_GW")"
-          bp_dns="$(prompt_dns_list "DNS 服务器（逗号分隔）" "${PROBE_DNS:-$bp_gw}")"
-          ;;
-      esac
     else
       ui_warn "未探测到上级路由 DHCP 响应（请确认 LAN 口已接入上级主路由 LAN 口）。"
       if ! prompt_yes_no "是否转为手动输入旁路由参数？" "y"; then
         return 0
       fi
-      auto_probe=0
     fi
   fi
 
-  if [ "$auto_probe" -eq 0 ]; then
-    printf '  1) 静态 IP（推荐）\n'
-    printf '  2) DHCP 客户端自动获取（需在主路由做 MAC 静态绑定）\n'
-    addr_choice="$(prompt_input "请选择地址模式" "1")"
-    case "$addr_choice" in
-      2)
-        bp_proto="dhcp"
-        ;;
-      *)
-        bp_proto="static"
-        bp_ip="$(prompt_ipv4 "旁路由静态 IP（需与主路由同网段）" "$cur_ip")"
-        bp_mask="$(prompt_ipv4 "子网掩码" "$cur_mask")"
-        bp_gw="$(prompt_ipv4 "主路由网关 IP" "$cur_gw")"
-        bp_dns="$(prompt_dns_list "DNS 服务器（逗号分隔）" "$bp_gw")"
-        ;;
-    esac
-  fi
+  printf '\n  1) 静态 IP（推荐）\n'
+  printf '  2) DHCP 客户端自动获取（需在主路由做 MAC 静态绑定）\n'
+  addr_choice="$(prompt_input "请选择地址模式" "1")"
+  case "$addr_choice" in
+    2)
+      bp_proto="dhcp"
+      ;;
+    *)
+      bp_proto="static"
+      while :; do
+        bp_ip="$(prompt_ipv4 "旁路由静态 IP（需与主路由同网段）" "$def_ip")"
+        bp_mask="$(prompt_ipv4 "子网掩码" "$def_mask")"
+        bp_gw="$(prompt_ipv4 "主路由网关 IP" "$def_gw")"
+        if [ "$bp_ip" = "$bp_gw" ]; then
+          ui_warn "旁路由 IP 不能与主路由网关相同，请重新输入。"
+          continue
+        fi
+        if ! same_subnet "$bp_ip" "$bp_gw" "$bp_mask"; then
+          ui_warn "旁路由 IP (${bp_ip}) 与网关 (${bp_gw}) 不在同一子网 (${bp_mask})，请重新输入。"
+          continue
+        fi
+        break
+      done
+      bp_dns="$(prompt_dns_list "DNS 服务器（逗号分隔）" "${def_dns:-$bp_gw}")"
+      ;;
+  esac
 
   ui_step "2/4 配置 DHCPv4 与 IPv6"
   if prompt_yes_no "关闭旁路由 DHCPv4 服务？（强烈推荐，由主路由统一分配）" "y"; then
@@ -589,7 +658,12 @@ wizard_bypass() {
     printf '  主路由网关     : %s\n' "$bp_gw"
     printf '  DNS 服务器     : %s\n' "$bp_dns"
   else
+    lan_dev="$(get_lan_device)"
+    lan_mac="$(cat "/sys/class/net/${lan_dev}/address" 2>/dev/null || true)"
     printf '  LAN 参数       : 由上级主路由 DHCP 自动分配（请确保主路由已绑定 MAC）\n'
+    if [ -n "$lan_mac" ]; then
+      printf '  本机 LAN MAC   : %s (%s)\n' "$lan_mac" "$lan_dev"
+    fi
   fi
   printf '  LAN DHCPv4     : %s\n' "$([ "$bp_dhcp_ignore" -eq 1 ] && printf '关闭' || printf '开启')"
   printf '  LAN IPv6       : %s\n' "$([ "$bp_ipv6_client" -eq 1 ] && printf '关闭广播 + 启用 lan6 DHCPv6 客户端' || printf '关闭广播与前缀委托')"
@@ -608,6 +682,7 @@ wizard_bypass() {
   fi
 
   backup_configs
+  UCI_DIRTY=1
 
   run_uci -q delete network.lan.ipaddr || true
   run_uci -q delete network.lan.netmask || true
@@ -681,12 +756,14 @@ wizard_bypass() {
   run_uci commit network
   run_uci commit dhcp
   run_uci commit firewall
+  UCI_DIRTY=0
   apply_services "$bp_gw"
 }
 
 # --- Main router wizard ---
 
 wizard_main() {
+  check_pending_uci || return 0
   wan_mode="$1"
   cur_ip="$(get_current_lan_ip)"
   cur_mask="$(get_current_lan_mask)"
@@ -727,9 +804,24 @@ wizard_main() {
     case "$w_choice" in
       2)
         wan_proto="static"
-        wan_ip="$(prompt_ipv4 "WAN 静态 IP" "")"
-        wan_mask="$(prompt_ipv4 "WAN 子网掩码" "255.255.255.0")"
-        wan_gw="$(prompt_ipv4 "上级路由网关 IP" "")"
+        while :; do
+          wan_ip="$(prompt_ipv4 "WAN 静态 IP" "")"
+          wan_mask="$(prompt_ipv4 "WAN 子网掩码" "255.255.255.0")"
+          wan_gw="$(prompt_ipv4 "上级路由网关 IP" "")"
+          if [ "$wan_ip" = "$wan_gw" ]; then
+            ui_warn "WAN IP 不能与上级网关相同，请重新输入。"
+            continue
+          fi
+          if ! same_subnet "$wan_ip" "$wan_gw" "$wan_mask"; then
+            ui_warn "WAN IP (${wan_ip}) 与网关 (${wan_gw}) 不在同一子网 (${wan_mask})，请重新输入。"
+            continue
+          fi
+          if same_subnet "$mn_ip" "$wan_ip" "$mn_mask" || same_subnet "$mn_ip" "$wan_ip" "$wan_mask"; then
+            ui_warn "WAN 网段与 LAN (${mn_ip}/${mn_mask}) 重叠，会导致路由冲突，请重新输入。"
+            continue
+          fi
+          break
+        done
         wan_dns="$(prompt_dns_list "WAN DNS（逗号分隔）" "$wan_gw")"
         ;;
       *)
@@ -775,6 +867,7 @@ wizard_main() {
   fi
 
   backup_configs
+  UCI_DIRTY=1
 
   # 1. LAN static + clean up bypass leftovers
   run_uci set network.lan.proto='static'
@@ -866,6 +959,7 @@ wizard_main() {
   run_uci commit network
   run_uci commit dhcp
   run_uci commit firewall
+  UCI_DIRTY=0
   apply_services ""
 }
 
@@ -922,6 +1016,7 @@ wizard_restore() {
 
   for f in network dhcp firewall; do
     if [ -f "${chosen}/${f}" ]; then
+      uci revert "$f" 2>/dev/null || true
       cp "${chosen}/${f}" "/etc/config/${f}"
     fi
   done
