@@ -47,6 +47,11 @@ require_cfg "CONFIG_TARGET_qualcommax"
 require_cfg "CONFIG_TARGET_qualcommax_ipq807x"
 require_cfg "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6-stock"
 require_cfg "CONFIG_TARGET_ROOTFS_SQUASHFS"
+if grep -qxF "CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024" "$CONFIG_FILE"; then
+  pass "CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024"
+else
+  fail "Missing required setting: CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024"
+fi
 forbid_cfg "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6"
 
 # 2. Compiler options & ARMv8 Cortex-A53 optimization flags
@@ -163,6 +168,8 @@ forbidden_symbols=(
   CONFIG_PACKAGE_luci-compat
   CONFIG_PACKAGE_luci-lua-runtime
   CONFIG_PACKAGE_ip-tiny
+  CONFIG_PACKAGE_sing-box
+  CONFIG_PACKAGE_sing-box-tiny
 )
 
 for sym in "${forbidden_symbols[@]}"; do

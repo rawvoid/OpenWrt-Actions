@@ -23,7 +23,7 @@ on:
         required: false
         default: ""
       use_cache:
-        description: Restore and save dl/ and .ccache/ caches
+        description: Restore and save dl/, .ccache/, and sing-box Go module caches
         type: boolean
         required: false
         default: true
@@ -111,6 +111,7 @@ jobs:
             echo "BUILD_DATE=${build_date}"
             echo "RELEASE_TAG=${release_tag}"
           } >> "$GITHUB_ENV"
+          ./scripts/install-sing-box.sh resolve "$env_file" >> "$GITHUB_ENV"
 
       - name: Free disk space (>= 30 GiB)
         run: |
@@ -262,6 +263,32 @@ jobs:
           else
             echo "Vantage packages not selected; skipping APK signing key installation."
           fi
+
+      - name: Setup Go for custom sing-box
+        if: ${{ env.SINGBOX_ENABLED == 'true' && env.SINGBOX_MODE == 'source' }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.SINGBOX_GO_VERSION }}
+          check-latest: true
+          cache: false
+
+      - name: Cache Go modules for sing-box
+        if: ${{ inputs.use_cache && env.SINGBOX_ENABLED == 'true' && env.SINGBOX_MODE == 'source' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: singbox-gomod-${{ env.SINGBOX_VERSION }}-${{ env.SINGBOX_GO_VERSION }}
+          restore-keys: |
+            singbox-gomod-${{ env.SINGBOX_VERSION }}-
+            singbox-gomod-
+
+      - name: Install sing-box binary
+        if: ${{ env.SINGBOX_ENABLED == 'true' }}
+        run: |
+          ./scripts/install-sing-box.sh install \
+            "devices/${DEVICE_NAME}/device.env" \
+            openwrt/files \
+            "$GITHUB_ENV"
 
       - name: Setup tmate SSH debug session
         if: ${{ inputs.ssh_debug }}

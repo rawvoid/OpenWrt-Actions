@@ -187,6 +187,8 @@ forbidden_symbols=(
   CONFIG_PACKAGE_kmod-r8126
   CONFIG_PACKAGE_kmod-r8168
   CONFIG_PACKAGE_kmod-vmxnet3
+  CONFIG_PACKAGE_sing-box
+  CONFIG_PACKAGE_sing-box-tiny
 )
 
 for sym in "${forbidden_symbols[@]}"; do

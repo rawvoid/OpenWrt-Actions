@@ -17,12 +17,14 @@ OpenWrt-Actions/
 │       ├── build.yml                      # 通用多设备/多变种构建工作流
 │       └── lint.yml                       # Push / PR 自动语法、ShellCheck 与配置同步校验
 ├── scripts/
+│   ├── install-sing-box.sh                # 统一版本解析与 sing-box 注入（支持 release 官方 musl 包与 source 精简编译）
 │   ├── collect-artifacts.sh               # 固件收集、SHA256 校验与 Release Notes 生成
 │   ├── configure-lan-ip.sh                # 默认 LAN IP 合法性校验与 config_generate 注入
 │   ├── fetch-vantage-key.sh               # 构建期下载并校验 Vantage 官方 APK 签名公钥（SHA-256 锁定）
 │   └── test-repo.sh                       # 仓库一致性、脚本静态检查与单元测试
 ├── common/
 │   ├── feeds.conf.append                  # 跨设备公共自定义 feeds（统一锁定 Vantage 正式版 Tag）
+│   ├── sing-box.env                       # 统一管理 sing-box 仓库、版本、Go 版本与安装路径
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       ├── etc/
 │       │   └── uci-defaults/
@@ -68,7 +70,7 @@ OpenWrt-Actions/
    - `device`：目标设备目录名（可选 `n3160-i210`、`redmi-ax6-stock`、`redmi-ax6-stock-nss`）。
    - `ref_override`：临时覆盖 `device.env` 中的 `UPSTREAM_REF`（例如测试新 tag `v25.12.3`），留空则使用默认值。
    - `lan_ip`：动态覆盖 `device.env` 中的 `DEFAULT_LAN_IP`（仅支持 RFC1918 私网 IPv4，如 `10.11.1.1`、`192.168.10.1`），留空则使用 `device.env` 默认值（若也为空则沿用上游 `192.168.1.1`）；通过修改 `package/base-files/files/bin/config_generate` 生效（首次刷机与重置生效，保留配置升级不覆盖）。
-   - `use_cache`：是否启用分层的 `dl/` 与 `.ccache/` 缓存（默认 `true`）。
+   - `use_cache`：是否启用分层的 `dl/`、`.ccache/` 与 `sing-box` Go 模块缓存（默认 `true`）。
    - `publish_release`：是否自动发布带设备前缀的 GitHub Release（Tag 格式为 `<device>-<ref>-YYYYMMDD-r<run_number>`，默认 `true`）。
    - `ssh_debug`：是否在下载/编译前挂载 `tmate` 调试终端（默认 `false`，强制启用 `limit-access-to-actor: true`，需在个人 GitHub 账号中预先配置 SSH 公钥）。
 
@@ -86,6 +88,7 @@ OpenWrt-Actions/
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
 | --- | --- | --- |
+| `sing-box` 版本 | [common/sing-box.env](common/sing-box.env) | 统一管理 `SINGBOX_VERSION`、`SINGBOX_GO_VERSION` 与 `/usr/sbin/sing-box` 路径（`n3160-i210` 拉取官方 musl 全量包，AX6 源码精简编译 `with_utls,with_quic`） |
 | 默认 LAN IP | [device.env](devices/n3160-i210/device.env) / `lan_ip` | 默认 `10.11.1.1`，支持在触发构建时通过 `lan_ip` 输入框动态覆盖 |
 | 根分区大小 | [seed.config](devices/n3160-i210/seed.config) | 修改 `CONFIG_TARGET_ROOTFS_PARTSIZE=1024`（同步更新 `verify.sh` 中对应数值） |
 | DDNS 服务商子包 | [seed.config](devices/n3160-i210/seed.config) | 取消注释 `ddns-scripts-dnspod` / `ddns-scripts-dnspod-v3` / `ddns-scripts-huaweicloud` / `ddns-scripts-cnkuai` |
@@ -144,6 +147,9 @@ ls -l /etc/apk/keys/vantage-signing.pem
 cat /etc/apk/repositories.d/customfeeds.list
 # 在线升级 Vantage：
 # apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
+
+# 9. 检查内置 sing-box 二进制路径与版本
+which sing-box && sing-box version
 ```
 
 ---
@@ -159,8 +165,8 @@ cat /etc/apk/repositories.d/customfeeds.list
 
 ### 硬件基线与共同配置
 - **硬件平台**：Qualcomm IPQ8071A（4 核 Cortex-A53 1.4 GHz，支持 ARMv8 CRC/AES/SHA）、512 MiB RAM、128 MiB NAND（原厂双分区 `rootfs` / `rootfs_1` 各 35.75 MiB）、QCN5024（2.4G）+ QCN5054（5G）Wi-Fi 6，无 USB 接口。
-- **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`。
-- **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）。
+- **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`，并将 SquashFS 块大小设为 `1024 KiB` 以进一步压低固件体积。
+- **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）；内置精简源码编译版 `sing-box`（`/usr/sbin/sing-box`，仅启用 `with_utls,with_quic`）。
 - **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-queue` / `kmod-inet-diag` / `kmod-netlink-diag` / `kmod-tun` / `kmod-dummy`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
 - **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像、禁止老旧 Lua LuCI 兼容层（`luci-compat` / `luci-lua-runtime`），并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
 
@@ -193,6 +199,9 @@ ls -l /etc/apk/keys/vantage-signing.pem
 cat /etc/apk/repositories.d/customfeeds.list
 # 在线升级 Vantage：
 # apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
+
+# 5. 检查内置精简 sing-box 路径与模块标签
+which sing-box && sing-box version
 ```
 
 ---
@@ -202,7 +211,7 @@ cat /etc/apk/repositories.d/customfeeds.list
 只需 3 步，无需修改工作流核心逻辑：
 
 1. **创建设备目录与档案文件**：新建 `devices/<new-device>/` 并放入以下文件：
-   - `device.env`：定义 `DEVICE_NAME`（必须与目录名一致）、`DEVICE_TITLE`、`UPSTREAM_FLAVOR`（如 `immortalwrt` / `openwrt`）、`UPSTREAM_REPO`、`UPSTREAM_REF`、`TARGET_DIR`、`ARTIFACT_GLOB`、`PKG_MANAGER`（`apk` 或 `opkg`），以及可选的 `DEFAULT_LAN_IP`。
+   - `device.env`：定义 `DEVICE_NAME`（必须与目录名一致）、`DEVICE_TITLE`、`UPSTREAM_FLAVOR`（如 `immortalwrt` / `openwrt`）、`UPSTREAM_REPO`、`UPSTREAM_REF`、`TARGET_DIR`、`ARTIFACT_GLOB`、`PKG_MANAGER`（`apk` 或 `opkg`），以及可选的 `DEFAULT_LAN_IP` 和 `SINGBOX_ENABLED` / `SINGBOX_MODE` / `SINGBOX_GOARCH` / `SINGBOX_BUILD_TAGS`。
    - `seed.config`：通过 `make defconfig && ./scripts/diffconfig.sh` 导出的独立精简配置文件。
    - `verify.sh`（可选，推荐）：针对新设备的 `.config` 正反向校验脚本（`chmod +x`）。
    - `files/`（可选）：该设备专属根文件系统覆盖文件；其中 `etc/uci-defaults/` 建议使用 `99-z9-device` 命名以免与 `99-z0-common` 及上游默认脚本冲突（注意避免在 `apk` 基线下使用传统包管理命令）。

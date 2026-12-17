@@ -97,6 +97,15 @@ if [ -z "$vantage_commit" ] && [ -d "${OPENWRT_DIR}/feeds/vantage/.git" ]; then
   vantage_commit="$(git -C "${OPENWRT_DIR}/feeds/vantage" rev-parse --short HEAD 2>/dev/null || true)"
 fi
 
+singbox_enabled="${SINGBOX_ENABLED:-false}"
+singbox_mode="${SINGBOX_MODE:-}"
+singbox_version="${SINGBOX_VERSION:-}"
+singbox_commit="${SINGBOX_COMMIT:-}"
+singbox_install_path="${SINGBOX_INSTALL_PATH:-}"
+singbox_binary_size="${SINGBOX_BINARY_SIZE:-}"
+singbox_release_asset="${SINGBOX_RELEASE_ASSET:-}"
+singbox_tags="${SINGBOX_EFFECTIVE_TAGS:-}"
+
 release_body="${OUTPUT_DIR}/release-body.md"
 {
   cat <<EOF
@@ -116,6 +125,27 @@ EOF
     printf -- "- **Vantage Feed**: \`%s\` (\`%s\`)\n" "$vantage_ref" "$vantage_commit"
   elif [ -n "${vantage_ref}${vantage_commit}" ]; then
     printf -- "- **Vantage Feed**: \`%s\`\n" "${vantage_ref:-$vantage_commit}"
+  fi
+  if [ "$singbox_enabled" = "true" ] && [ -n "$singbox_version" ]; then
+    singbox_meta="\`${singbox_version}\`"
+    if [ -n "$singbox_commit" ]; then
+      singbox_meta="${singbox_meta} (\`${singbox_commit}\`)"
+    fi
+    if [ -n "$singbox_mode" ]; then
+      singbox_meta="${singbox_meta}, mode: \`${singbox_mode}\`"
+    fi
+    if [ -n "$singbox_install_path" ]; then
+      singbox_meta="${singbox_meta}, path: \`${singbox_install_path}\`"
+    fi
+    if [ -n "$singbox_binary_size" ]; then
+      singbox_meta="${singbox_meta}, ELF: \`${singbox_binary_size}\`"
+    fi
+    if [ -n "$singbox_release_asset" ]; then
+      singbox_meta="${singbox_meta}, asset: \`${singbox_release_asset}\`"
+    elif [ -n "$singbox_tags" ]; then
+      singbox_meta="${singbox_meta}, tags: \`${singbox_tags}\`"
+    fi
+    printf -- "- **sing-box**: %s\n" "$singbox_meta"
   fi
   cat <<EOF
 - **Build Date (UTC)**: \`$(date -u '+%Y-%m-%d %H:%M:%S UTC')\`

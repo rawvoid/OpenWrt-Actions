@@ -221,6 +221,7 @@ for dev_dir in devices/*; do
     if [ -n "${DEFAULT_LAN_IP:-}" ]; then
       ./scripts/configure-lan-ip.sh validate "${DEFAULT_LAN_IP}"
     fi
+    ./scripts/install-sing-box.sh resolve "${dev_dir}/device.env" >/dev/null
   ); then
     pass "Valid device.env metadata for ${dev_name}"
   else
@@ -332,7 +333,9 @@ for bad_sym in \
   "CONFIG_TARGET_ROOTFS_TARGZ=y" \
   "CONFIG_PACKAGE_automount=y" \
   "CONFIG_PACKAGE_kmod-drm-i915=y" \
-  "CONFIG_PACKAGE_i915-firmware-dmc=y"; do
+  "CONFIG_PACKAGE_i915-firmware-dmc=y" \
+  "CONFIG_PACKAGE_sing-box=y" \
+  "CONFIG_PACKAGE_sing-box-tiny=y"; do
   fixture_file="${tmp_dir}/bad_${bad_sym//=/_}.config"
   cp "${tmp_dir}/pass.config" "$fixture_file"
   printf '%s\n' "$bad_sym" >> "$fixture_file"
@@ -391,7 +394,9 @@ for bad_sym in \
   "CONFIG_PACKAGE_block-mount=y" \
   "CONFIG_PACKAGE_losetup=y" \
   "CONFIG_PACKAGE_kmod-usb3=y" \
-  "CONFIG_PACKAGE_kmod-phy-aquantia=y"; do
+  "CONFIG_PACKAGE_kmod-phy-aquantia=y" \
+  "CONFIG_PACKAGE_sing-box=y" \
+  "CONFIG_PACKAGE_sing-box-tiny=y"; do
   fixture_file="${tmp_dir}/ax6_bad_${bad_sym//=/_}.config"
   cp "${tmp_dir}/ax6_pass.config" "$fixture_file"
   printf '%s\n' "$bad_sym" >> "$fixture_file"
@@ -445,7 +450,9 @@ for bad_sym in \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
   "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_luci-compat=y" \
-  "CONFIG_PACKAGE_luci-lua-runtime=y"; do
+  "CONFIG_PACKAGE_luci-lua-runtime=y" \
+  "CONFIG_PACKAGE_sing-box=y" \
+  "CONFIG_PACKAGE_sing-box-tiny=y"; do
   fixture_file="${tmp_dir}/ax6_nss_bad_${bad_sym//=/_}.config"
   cp "${tmp_dir}/ax6_nss_pass.config" "$fixture_file"
   printf '%s\n' "$bad_sym" >> "$fixture_file"
@@ -468,6 +475,10 @@ printf 'All checks passed\n' > "${tmp_dir}/verify.log"
 if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   EFFECTIVE_LAN_IP="10.11.1.1" \
   VANTAGE_REF="v0.0.1" VANTAGE_COMMIT="10ce03d" \
+  SINGBOX_ENABLED="true" SINGBOX_MODE="release" \
+  SINGBOX_VERSION="1.15.0-beta.1" SINGBOX_INSTALL_PATH="/usr/sbin/sing-box" \
+  SINGBOX_BINARY_SIZE="31.20 MiB" \
+  SINGBOX_RELEASE_ASSET="sing-box-1.15.0-beta.1-linux-amd64-musl.tar.gz" \
   ./scripts/collect-artifacts.sh devices/n3160-i210/device.env "$mock_owrt" "$mock_out" "${tmp_dir}/verify.log" >/dev/null && \
   [ -f "${mock_out}/sha256sums" ] && \
   [ -f "${mock_out}/release-body.md" ] && \
@@ -478,8 +489,9 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   grep -q 'generic-squashfs-combined-efi.img.gz' "${mock_out}/release-body.md" && \
   grep -qF '**Target Optimization**: `-Os -pipe`' "${mock_out}/release-body.md" && \
   grep -qF '**Default LAN IP**: `10.11.1.1`' "${mock_out}/release-body.md" && \
-  grep -qF '**Vantage Feed**: `v0.0.1` (`10ce03d`)' "${mock_out}/release-body.md"; then
-  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, Vantage version, and release notes"
+  grep -qF '**Vantage Feed**: `v0.0.1` (`10ce03d`)' "${mock_out}/release-body.md" && \
+  grep -qF '**sing-box**: `1.15.0-beta.1`, mode: `release`, path: `/usr/sbin/sing-box`, ELF: `31.20 MiB`, asset: `sing-box-1.15.0-beta.1-linux-amd64-musl.tar.gz`' "${mock_out}/release-body.md"; then
+  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, Vantage version, and sing-box release metadata"
 else
   fail "collect-artifacts.sh synthetic run failed"
 fi
@@ -496,6 +508,10 @@ printf 'CONFIG_TARGET_OPTIMIZATION="-Os -pipe -mcpu=cortex-a53+crc+crypto"\n' > 
 # shellcheck disable=SC2016
 if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="def5678" \
   EFFECTIVE_LAN_IP="192.168.10.1" \
+  SINGBOX_ENABLED="true" SINGBOX_MODE="source" \
+  SINGBOX_VERSION="1.15.0-beta.1" SINGBOX_COMMIT="deadbee" \
+  SINGBOX_INSTALL_PATH="/usr/sbin/sing-box" SINGBOX_BINARY_SIZE="19.50 MiB" \
+  SINGBOX_EFFECTIVE_TAGS="with_utls,with_quic,badlinkname,tfogo_checklinkname0" \
   ./scripts/collect-artifacts.sh devices/redmi-ax6-stock-nss/device.env "$mock_ax6_owrt" "$mock_ax6_out" "${tmp_dir}/verify.log" >/dev/null && \
   [ -f "${mock_ax6_out}/libwrt-25.12.2-qualcommax-ipq807x-redmi_ax6-stock-squashfs-factory.ubi" ] && \
   [ -f "${mock_ax6_out}/libwrt-25.12.2-qualcommax-ipq807x-redmi_ax6-stock-squashfs-sysupgrade.bin" ] && \
@@ -503,8 +519,9 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="def5678" \
   grep -q 'redmi_ax6-stock-squashfs-factory.ubi' "${mock_ax6_out}/release-body.md" && \
   grep -q 'redmi_ax6-stock-squashfs-sysupgrade.bin' "${mock_ax6_out}/release-body.md" && \
   grep -q 'mcpu=cortex-a53+crc+crypto' "${mock_ax6_out}/release-body.md" && \
-  grep -qF '**Default LAN IP**: `192.168.10.1`' "${mock_ax6_out}/release-body.md"; then
-  pass "collect-artifacts.sh collects Redmi AX6 factory.ubi + sysupgrade.bin and skips initramfs"
+  grep -qF '**Default LAN IP**: `192.168.10.1`' "${mock_ax6_out}/release-body.md" && \
+  grep -qF '**sing-box**: `1.15.0-beta.1` (`deadbee`), mode: `source`, path: `/usr/sbin/sing-box`, ELF: `19.50 MiB`, tags: `with_utls,with_quic,badlinkname,tfogo_checklinkname0`' "${mock_ax6_out}/release-body.md"; then
+  pass "collect-artifacts.sh collects Redmi AX6 factory.ubi + sysupgrade.bin and sing-box source metadata"
 else
   fail "collect-artifacts.sh synthetic Redmi AX6 run failed"
 fi
@@ -650,6 +667,144 @@ if ./scripts/fetch-vantage-key.sh install "$mock_rejected_dest" "file://${mock_p
 else
   pass "fetch-vantage-key.sh leaves no destination file on SHA-256 mismatch"
 fi
+
+# 12. Unit-test scripts/install-sing-box.sh (resolve, release offline install, source tags & validation)
+log_section "Unit-testing scripts/install-sing-box.sh"
+
+# Verify AX6 verify.sh rejects missing CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024
+grep -vxF 'CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_no_bs.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing SQUASHFS_BLOCK_SIZE=1024" "${tmp_dir}/ax6_no_bs.config"
+
+grep -vxF 'CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_bs.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing SQUASHFS_BLOCK_SIZE=1024" "${tmp_dir}/ax6_nss_no_bs.config"
+
+sb_n3160="$(./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env)"
+if grep -qxF 'SINGBOX_ENABLED=true' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_MODE=release' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_GOARCH=amd64' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_INSTALL_PATH=/usr/sbin/sing-box' <<< "$sb_n3160" && \
+  grep -qE '^SINGBOX_RELEASE_ASSET=sing-box-[^[:space:]]+-linux-amd64-musl\.tar\.gz$' <<< "$sb_n3160"; then
+  pass "install-sing-box.sh resolves n3160-i210 official amd64 musl release mode"
+else
+  fail "install-sing-box.sh n3160-i210 resolve output unexpected: ${sb_n3160}"
+fi
+
+for ax6_dev in redmi-ax6-stock redmi-ax6-stock-nss; do
+  sb_ax6="$(./scripts/install-sing-box.sh resolve "devices/${ax6_dev}/device.env")"
+  if grep -qxF 'SINGBOX_ENABLED=true' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_MODE=source' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_GOARCH=arm64' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_INSTALL_PATH=/usr/sbin/sing-box' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_EFFECTIVE_TAGS=with_utls,with_quic,badlinkname,tfogo_checklinkname0' <<< "$sb_ax6"; then
+    pass "install-sing-box.sh resolves ${ax6_dev} minimal arm64 source mode (with_utls,with_quic)"
+  else
+    fail "install-sing-box.sh ${ax6_dev} resolve output unexpected: ${sb_ax6}"
+  fi
+done
+
+# Offline release tarball install test (synthetic 64-bit x86_64 ELF header, including relative rootfs path)
+mock_sb_pkg_dir="${tmp_dir}/sing-box-1.15.0-beta.1-linux-amd64-musl"
+mock_sb_tar="${tmp_dir}/mock-sing-box-musl.tar.gz"
+mock_sb_rootfs="${tmp_dir}/mock_sb_rootfs"
+mock_sb_env="${tmp_dir}/mock_sb_github_env"
+mkdir -p "$mock_sb_pkg_dir" "$mock_sb_rootfs"
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\076\000mock-amd64-elf\n' > "${mock_sb_pkg_dir}/sing-box"
+chmod 0755 "${mock_sb_pkg_dir}/sing-box"
+tar -czf "$mock_sb_tar" -C "$tmp_dir" "$(basename "$mock_sb_pkg_dir")"
+
+if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_sb_rootfs" "$mock_sb_env" "file://${mock_sb_tar}" >/dev/null && \
+  [ -x "${mock_sb_rootfs}/usr/sbin/sing-box" ] && \
+  cmp -s "${mock_sb_pkg_dir}/sing-box" "${mock_sb_rootfs}/usr/sbin/sing-box" && \
+  grep -q '^SINGBOX_BINARY_SIZE=' "$mock_sb_env"; then
+  pass "install-sing-box.sh extracts and verifies official amd64 release ELF into /usr/sbin/sing-box"
+else
+  fail "install-sing-box.sh offline release install test failed"
+fi
+
+if (cd "$tmp_dir" && "${REPO_ROOT}/scripts/install-sing-box.sh" install "${REPO_ROOT}/devices/n3160-i210/device.env" "rel_rootfs" "" "file://${mock_sb_tar}" >/dev/null) && \
+  [ -x "${tmp_dir}/rel_rootfs/usr/sbin/sing-box" ]; then
+  pass "install-sing-box.sh handles relative rootfs_dir paths cleanly"
+else
+  fail "install-sing-box.sh relative rootfs_dir test failed"
+fi
+
+# Negative & edge unit tests for install-sing-box.sh
+mock_bad_elf_dir="${tmp_dir}/bad_elf_pkg"
+mock_bad_elf_tar="${tmp_dir}/bad-elf.tar.gz"
+mock_bad_elf_rootfs="${tmp_dir}/bad_elf_rootfs"
+mkdir -p "$mock_bad_elf_dir"
+printf 'not-an-elf-binary\n' > "${mock_bad_elf_dir}/sing-box"
+tar -czf "$mock_bad_elf_tar" -C "$tmp_dir" "$(basename "$mock_bad_elf_dir")"
+if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_bad_elf_rootfs" "" "file://${mock_bad_elf_tar}" >/dev/null 2>&1 || \
+  [ -e "${mock_bad_elf_rootfs}/usr/sbin/sing-box" ]; then
+  fail "install-sing-box.sh should reject non-ELF payload and leave no destination file"
+else
+  pass "install-sing-box.sh rejects non-ELF payload atomically"
+fi
+
+mock_wrong_arch_dir="${tmp_dir}/wrong_arch_pkg"
+mock_wrong_arch_tar="${tmp_dir}/wrong-arch.tar.gz"
+mock_wrong_arch_rootfs="${tmp_dir}/wrong_arch_rootfs"
+mkdir -p "$mock_wrong_arch_dir"
+# 64-bit arm64 (e_machine=0x00b7 LE) fed into amd64 device profile
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000mock-arm64-elf\n' > "${mock_wrong_arch_dir}/sing-box"
+tar -czf "$mock_wrong_arch_tar" -C "$tmp_dir" "$(basename "$mock_wrong_arch_dir")"
+if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_wrong_arch_rootfs" "" "file://${mock_wrong_arch_tar}" >/dev/null 2>&1 || \
+  [ -e "${mock_wrong_arch_rootfs}/usr/sbin/sing-box" ]; then
+  fail "install-sing-box.sh should reject ELF architecture mismatch and leave no destination file"
+else
+  pass "install-sing-box.sh rejects ELF architecture mismatch atomically"
+fi
+
+mock_missing_bin_dir="${tmp_dir}/missing_bin_pkg"
+mock_missing_bin_tar="${tmp_dir}/missing-bin.tar.gz"
+mkdir -p "$mock_missing_bin_dir"
+printf 'readme only\n' > "${mock_missing_bin_dir}/README.txt"
+tar -czf "$mock_missing_bin_tar" -C "$tmp_dir" "$(basename "$mock_missing_bin_dir")"
+if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "${tmp_dir}/missing_bin_rootfs" "" "file://${mock_missing_bin_tar}" >/dev/null 2>&1; then
+  fail "install-sing-box.sh should fail when tarball lacks sing-box binary"
+else
+  pass "install-sing-box.sh rejects tarball missing sing-box binary"
+fi
+
+mock_disabled_env="${tmp_dir}/disabled.env"
+printf 'SINGBOX_ENABLED="false"\n' > "$mock_disabled_env"
+if ./scripts/install-sing-box.sh install "$mock_disabled_env" "${tmp_dir}/disabled_rootfs" >/dev/null && \
+  [ ! -e "${tmp_dir}/disabled_rootfs/usr/sbin/sing-box" ]; then
+  pass "install-sing-box.sh skips cleanly when SINGBOX_ENABLED=false"
+else
+  fail "install-sing-box.sh failed SINGBOX_ENABLED=false skip test"
+fi
+
+mock_tags_env="${tmp_dir}/tags.env"
+cat > "$mock_tags_env" <<'EOF'
+SINGBOX_ENABLED="true"
+SINGBOX_MODE="source"
+SINGBOX_GOARCH="arm64"
+SINGBOX_BUILD_TAGS=" with_utls , with_quic , with_utls , badlinkname "
+EOF
+sb_tags_out="$(./scripts/install-sing-box.sh resolve "$mock_tags_env")"
+if grep -qxF 'SINGBOX_EFFECTIVE_TAGS=with_utls,with_quic,badlinkname,tfogo_checklinkname0' <<< "$sb_tags_out"; then
+  pass "install-sing-box.sh trims whitespace and deduplicates SINGBOX_BUILD_TAGS"
+else
+  fail "install-sing-box.sh tag merge failed: ${sb_tags_out}"
+fi
+
+while IFS='|' read -r bad_label bad_case; do
+  mock_bad_env="${tmp_dir}/bad_case.env"
+  printf '%b\n' "$bad_case" > "$mock_bad_env"
+  if ./scripts/install-sing-box.sh resolve "$mock_bad_env" >/dev/null 2>&1; then
+    fail "install-sing-box.sh failed to reject invalid config (${bad_label})"
+  else
+    pass "install-sing-box.sh rejects invalid config: ${bad_label}"
+  fi
+done <<'EOF'
+invalid SINGBOX_ENABLED|SINGBOX_ENABLED="yes"
+invalid SINGBOX_MODE|SINGBOX_ENABLED="true"\nSINGBOX_MODE="invalid"\nSINGBOX_GOARCH="amd64"
+relative SINGBOX_INSTALL_PATH|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_INSTALL_PATH="usr/sbin/sing-box"
+directory SINGBOX_INSTALL_PATH|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_INSTALL_PATH="/usr/sbin/"
+unsafe SINGBOX_BUILD_TAGS|SINGBOX_ENABLED="true"\nSINGBOX_MODE="source"\nSINGBOX_GOARCH="arm64"\nSINGBOX_BUILD_TAGS="with_utls;rm"
+EOF
 
 printf '\n=== Repository check finished with %d failure(s) ===\n' "$failures"
 if [ "$failures" -gt 0 ]; then
