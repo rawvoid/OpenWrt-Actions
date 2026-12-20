@@ -64,6 +64,7 @@ while IFS= read -r f; do
 done < <(
   find scripts devices common -type f \( \
     -path 'scripts/*.sh' -o \
+    -path 'scripts/*.py' -o \
     -path 'devices/*/verify.sh' -o \
     -path 'devices/*/pre-defconfig.sh' -o \
     -path 'common/files/etc/uci-defaults/*' -o \
@@ -221,7 +222,7 @@ for dev_dir in devices/*; do
     if [ -n "${DEFAULT_LAN_IP:-}" ]; then
       ./scripts/configure-lan-ip.sh validate "${DEFAULT_LAN_IP}"
     fi
-    ./scripts/install-sing-box.sh resolve "${dev_dir}/device.env" >/dev/null
+    ./scripts/install-sing-box.sh validate "${dev_dir}/device.env" >/dev/null
   ); then
     pass "Valid device.env metadata for ${dev_name}"
   else
@@ -230,11 +231,10 @@ for dev_dir in devices/*; do
 
   if [ -f "${dev_dir}/seed.config" ] && \
      grep -Eq '^CONFIG_PACKAGE_luci-(theme|app)-vantage=y$' "${dev_dir}/seed.config"; then
-    if [ -f common/feeds.conf.append ] && \
-       grep -Eq '^src-git[[:space:]]+vantage[[:space:]]+https://github\.com/anothaDev/luci-theme-vantage\.git;v?[0-9]+(\.[0-9]+){1,3}$' common/feeds.conf.append; then
-      pass "Pinned Vantage release feed configured in common/feeds.conf.append for ${dev_name}"
+    if ./scripts/resolve-vantage.sh validate >/dev/null 2>&1; then
+      pass "Valid Vantage feed policy configured in common/vantage.env for ${dev_name}"
     else
-      fail "Missing or unpinned Vantage release feed in common/feeds.conf.append for ${dev_name}"
+      fail "Missing or invalid Vantage feed policy in common/vantage.env for ${dev_name}"
     fi
   fi
 done
@@ -272,6 +272,18 @@ done < <(
     -path 'devices/*/pre-defconfig.sh' \
   \) | sort
 )
+
+while IFS= read -r f; do
+  if python3 - "$f" <<'PY'
+import ast, pathlib, sys
+ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), filename=sys.argv[1])
+PY
+  then
+    pass "python3 syntax: $f"
+  else
+    fail "python3 syntax failed: $f"
+  fi
+done < <(find scripts -type f -name '*.py' | sort)
 
 # 8. Unit-test devices/n3160-i210/verify.sh against synthetic fixtures
 log_section "Unit-testing devices/n3160-i210/verify.sh"
@@ -678,32 +690,167 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing SQUASHFS_BLO
 grep -vxF 'CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=1024' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_no_bs.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing SQUASHFS_BLOCK_SIZE=1024" "${tmp_dir}/ax6_nss_no_bs.config"
 
-sb_n3160="$(./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env)"
+mock_sb_releases="${tmp_dir}/mock-singbox-releases.json"
+cat > "$mock_sb_releases" <<'EOF'
+[
+  {
+    "tag_name": "v1.15.0-beta.11",
+    "draft": true,
+    "prerelease": true,
+    "published_at": "2026-12-20T12:00:00Z",
+    "assets": [
+      {
+        "name": "sing-box-1.15.0-beta.11-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.11/sing-box-1.15.0-beta.11-linux-amd64-musl.tar.gz"
+      }
+    ]
+  },
+  {
+    "tag_name": "v1.16.0-alpha.1",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-20T11:00:00Z",
+    "assets": [
+      {
+        "name": "sing-box-1.16.0-alpha.1-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.16.0-alpha.1/sing-box-1.16.0-alpha.1-linux-amd64-musl.tar.gz"
+      }
+    ]
+  },
+  {
+    "tag_name": "v1.15.0-beta.10",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-20T10:00:00Z",
+    "assets": []
+  },
+  {
+    "tag_name": "v1.14.11",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-20T09:00:00Z",
+    "assets": [
+      {
+        "name": "sing-box-1.14.11-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-linux-amd64-musl.tar.gz"
+      }
+    ]
+  },
+  {
+    "tag_name": "v1.15.0-beta.4",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-19T15:55:27Z",
+    "assets": [
+      {
+        "name": "sing-box-1.15.0-beta.4-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.4/sing-box-1.15.0-beta.4-linux-amd64-musl.tar.gz"
+      }
+    ]
+  },
+  {
+    "tag_name": "v1.15.0-beta.2",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-18T08:42:44Z",
+    "assets": [
+      {
+        "name": "sing-box-1.15.0-beta.2-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.2/sing-box-1.15.0-beta.2-linux-amd64-musl.tar.gz"
+      }
+    ]
+  }
+]
+EOF
+
+# n3160-i210 release mode: skips draft beta.11, alpha.1, and asset-less beta.10 -> picks beta.4 (not downgraded by newer 1.14.11)
+sb_n3160="$(SINGBOX_VERSION_OVERRIDE="latest-beta" SINGBOX_RELEASES_FILE="$mock_sb_releases" ./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env 2>/dev/null)"
 if grep -qxF 'SINGBOX_ENABLED=true' <<< "$sb_n3160" && \
   grep -qxF 'SINGBOX_MODE=release' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_VERSION_SPEC=latest-beta' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_VERSION=1.15.0-beta.4' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_GIT_REF=v1.15.0-beta.4' <<< "$sb_n3160" && \
   grep -qxF 'SINGBOX_GOARCH=amd64' <<< "$sb_n3160" && \
   grep -qxF 'SINGBOX_INSTALL_PATH=/usr/sbin/sing-box' <<< "$sb_n3160" && \
-  grep -qE '^SINGBOX_RELEASE_ASSET=sing-box-[^[:space:]]+-linux-amd64-musl\.tar\.gz$' <<< "$sb_n3160"; then
-  pass "install-sing-box.sh resolves n3160-i210 official amd64 musl release mode"
+  grep -qxF 'SINGBOX_RELEASE_ASSET=sing-box-1.15.0-beta.4-linux-amd64-musl.tar.gz' <<< "$sb_n3160" && \
+  grep -qxF 'SINGBOX_RELEASE_URL=https://github.com/SagerNet/sing-box/releases/download/v1.15.0-beta.4/sing-box-1.15.0-beta.4-linux-amd64-musl.tar.gz' <<< "$sb_n3160"; then
+  pass "install-sing-box.sh resolves n3160-i210 latest-beta with asset-readiness, URL & SemVer guard"
 else
   fail "install-sing-box.sh n3160-i210 resolve output unexpected: ${sb_n3160}"
 fi
 
+# AX6 source mode: does not require release musl asset -> selects beta.10 (numeric 10 > 4 > 2, still skips draft & alpha)
 for ax6_dev in redmi-ax6-stock redmi-ax6-stock-nss; do
-  sb_ax6="$(./scripts/install-sing-box.sh resolve "devices/${ax6_dev}/device.env")"
+  sb_ax6="$(SINGBOX_VERSION_OVERRIDE="latest-beta" SINGBOX_RELEASES_FILE="$mock_sb_releases" ./scripts/install-sing-box.sh resolve "devices/${ax6_dev}/device.env")"
   if grep -qxF 'SINGBOX_ENABLED=true' <<< "$sb_ax6" && \
     grep -qxF 'SINGBOX_MODE=source' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_VERSION=1.15.0-beta.10' <<< "$sb_ax6" && \
+    grep -qxF 'SINGBOX_GIT_REF=v1.15.0-beta.10' <<< "$sb_ax6" && \
     grep -qxF 'SINGBOX_GOARCH=arm64' <<< "$sb_ax6" && \
     grep -qxF 'SINGBOX_INSTALL_PATH=/usr/sbin/sing-box' <<< "$sb_ax6" && \
     grep -qxF 'SINGBOX_EFFECTIVE_TAGS=with_utls,with_quic,badlinkname,tfogo_checklinkname0' <<< "$sb_ax6"; then
-    pass "install-sing-box.sh resolves ${ax6_dev} minimal arm64 source mode (with_utls,with_quic)"
+    pass "install-sing-box.sh resolves ${ax6_dev} latest-beta source mode (beta.10 > beta.4, with_utls,with_quic)"
   else
     fail "install-sing-box.sh ${ax6_dev} resolve output unexpected: ${sb_ax6}"
   fi
 done
 
-# Offline release tarball install test (synthetic 64-bit x86_64 ELF header, including relative rootfs path)
-mock_sb_pkg_dir="${tmp_dir}/sing-box-1.15.0-beta.1-linux-amd64-musl"
+# Explicit version override skips API, preserves non-SemVer branches, and pins deterministically
+sb_pinned="$(SINGBOX_VERSION_OVERRIDE="1.14.10" ./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env)"
+if grep -qxF 'SINGBOX_VERSION=1.14.10' <<< "$sb_pinned" && \
+  grep -qxF 'SINGBOX_GIT_REF=v1.14.10' <<< "$sb_pinned" && \
+  grep -qxF 'SINGBOX_RELEASE_ASSET=sing-box-1.14.10-linux-amd64-musl.tar.gz' <<< "$sb_pinned"; then
+  pass "install-sing-box.sh supports offline pinned SINGBOX_VERSION_OVERRIDE"
+else
+  fail "install-sing-box.sh pinned override output unexpected: ${sb_pinned}"
+fi
+
+sb_branch="$(SINGBOX_VERSION_OVERRIDE="1.15-dev" ./scripts/install-sing-box.sh resolve devices/redmi-ax6-stock/device.env)"
+if grep -qxF 'SINGBOX_VERSION=1.15-dev' <<< "$sb_branch" && \
+  grep -qxF 'SINGBOX_GIT_REF=1.15-dev' <<< "$sb_branch"; then
+  pass "install-sing-box.sh preserves non-SemVer branch ref '1.15-dev' without prepending 'v'"
+else
+  fail "install-sing-box.sh mangled non-SemVer branch ref: ${sb_branch}"
+fi
+
+# CI two-step handoff round-trip (including SemVer '+' build metadata and non-v numeric tags)
+mock_sb_edge_releases="${tmp_dir}/mock-singbox-edge-releases.json"
+cat > "$mock_sb_edge_releases" <<'EOF'
+[
+  {
+    "tag_name": "v1.15.0+1",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-20T12:00:00Z",
+    "assets": [
+      {
+        "name": "sing-box-1.15.0+1-linux-amd64-musl.tar.gz",
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/SagerNet/sing-box/releases/download/v1.15.0+1/sing-box-1.15.0+1-linux-amd64-musl.tar.gz"
+      }
+    ]
+  }
+]
+EOF
+
+sb_edge_resolved="$(SINGBOX_VERSION_OVERRIDE="latest" SINGBOX_RELEASES_FILE="$mock_sb_edge_releases" ./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env)"
+sb_edge_ver="$(awk -F= '$1 == "SINGBOX_VERSION" { print $2 }' <<< "$sb_edge_resolved")"
+sb_edge_ref="$(awk -F= '$1 == "SINGBOX_GIT_REF" { print $2 }' <<< "$sb_edge_resolved")"
+sb_edge_url="$(awk -F= '$1 == "SINGBOX_RELEASE_URL" { sub(/^[^=]*=/, ""); print }' <<< "$sb_edge_resolved")"
+if [ "$sb_edge_ver" = "1.15.0+1" ] && [ "$sb_edge_ref" = "v1.15.0+1" ] && \
+  [ "$sb_edge_url" = "https://github.com/SagerNet/sing-box/releases/download/v1.15.0+1/sing-box-1.15.0+1-linux-amd64-musl.tar.gz" ]; then
+  pass "install-sing-box.sh resolves SemVer '+' build metadata tags cleanly"
+else
+  fail "install-sing-box.sh '+' tag resolve unexpected: ${sb_edge_resolved}"
+fi
+
+# Offline release tarball install test (synthetic 64-bit x86_64 ELF header, including CI handoff & relative rootfs path)
+mock_sb_pkg_dir="${tmp_dir}/sing-box-1.15.0-beta.4-linux-amd64-musl"
 mock_sb_tar="${tmp_dir}/mock-sing-box-musl.tar.gz"
 mock_sb_rootfs="${tmp_dir}/mock_sb_rootfs"
 mock_sb_env="${tmp_dir}/mock_sb_github_env"
@@ -712,7 +859,7 @@ printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\076\000m
 chmod 0755 "${mock_sb_pkg_dir}/sing-box"
 tar -czf "$mock_sb_tar" -C "$tmp_dir" "$(basename "$mock_sb_pkg_dir")"
 
-if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_sb_rootfs" "$mock_sb_env" "file://${mock_sb_tar}" >/dev/null && \
+if SINGBOX_VERSION_OVERRIDE="latest-beta" SINGBOX_RELEASES_FILE="$mock_sb_releases" ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_sb_rootfs" "$mock_sb_env" "file://${mock_sb_tar}" >/dev/null 2>&1 && \
   [ -x "${mock_sb_rootfs}/usr/sbin/sing-box" ] && \
   cmp -s "${mock_sb_pkg_dir}/sing-box" "${mock_sb_rootfs}/usr/sbin/sing-box" && \
   grep -q '^SINGBOX_BINARY_SIZE=' "$mock_sb_env"; then
@@ -721,7 +868,33 @@ else
   fail "install-sing-box.sh offline release install test failed"
 fi
 
-if (cd "$tmp_dir" && "${REPO_ROOT}/scripts/install-sing-box.sh" install "${REPO_ROOT}/devices/n3160-i210/device.env" "rel_rootfs" "" "file://${mock_sb_tar}" >/dev/null) && \
+mock_sb_handoff_rootfs="${tmp_dir}/mock_sb_handoff_rootfs"
+if SINGBOX_RESOLVED_VERSION="$sb_edge_ver" SINGBOX_RESOLVED_GIT_REF="$sb_edge_ref" SINGBOX_RESOLVED_RELEASE_URL="$sb_edge_url" \
+  ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_sb_handoff_rootfs" "" "file://${mock_sb_tar}" >/dev/null && \
+  [ -x "${mock_sb_handoff_rootfs}/usr/sbin/sing-box" ]; then
+  pass "install-sing-box.sh preserves '+' tag and pre-resolved URL across CI two-step handoff"
+else
+  fail "install-sing-box.sh CI two-step handoff failed for '+' tag"
+fi
+
+# Non-v numeric pre-resolved tag stays verbatim in CI handoff (does not prepend 'v')
+sb_nonv_out="$(SINGBOX_RESOLVED_VERSION="1.15.0" SINGBOX_RESOLVED_GIT_REF="1.15.0" ./scripts/install-sing-box.sh resolve devices/redmi-ax6-stock/device.env)"
+if grep -qxF 'SINGBOX_GIT_REF=1.15.0' <<< "$sb_nonv_out" && \
+  grep -qxF 'SINGBOX_VERSION=1.15.0' <<< "$sb_nonv_out"; then
+  pass "install-sing-box.sh keeps non-v pre-resolved tag verbatim without prepending 'v'"
+else
+  fail "install-sing-box.sh altered non-v pre-resolved tag: ${sb_nonv_out}"
+fi
+
+# Reject dynamic channel passed into SINGBOX_RESOLVED_GIT_REF or SINGBOX_RESOLVED_VERSION
+if SINGBOX_RESOLVED_GIT_REF="latest-beta" ./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env >/dev/null 2>&1 || \
+  SINGBOX_RESOLVED_GIT_REF="v1.15.0-beta.4" SINGBOX_RESOLVED_VERSION="latest-beta" ./scripts/install-sing-box.sh resolve devices/n3160-i210/device.env >/dev/null 2>&1; then
+  fail "install-sing-box.sh should reject dynamic channel in SINGBOX_RESOLVED_*"
+else
+  pass "install-sing-box.sh rejects dynamic channel in SINGBOX_RESOLVED_*"
+fi
+
+if (cd "$tmp_dir" && SINGBOX_VERSION_OVERRIDE="v1.15.0-beta.4" "${REPO_ROOT}/scripts/install-sing-box.sh" install "${REPO_ROOT}/devices/n3160-i210/device.env" "rel_rootfs" "" "file://${mock_sb_tar}" >/dev/null) && \
   [ -x "${tmp_dir}/rel_rootfs/usr/sbin/sing-box" ]; then
   pass "install-sing-box.sh handles relative rootfs_dir paths cleanly"
 else
@@ -735,7 +908,7 @@ mock_bad_elf_rootfs="${tmp_dir}/bad_elf_rootfs"
 mkdir -p "$mock_bad_elf_dir"
 printf 'not-an-elf-binary\n' > "${mock_bad_elf_dir}/sing-box"
 tar -czf "$mock_bad_elf_tar" -C "$tmp_dir" "$(basename "$mock_bad_elf_dir")"
-if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_bad_elf_rootfs" "" "file://${mock_bad_elf_tar}" >/dev/null 2>&1 || \
+if SINGBOX_VERSION_OVERRIDE="v1.15.0-beta.4" ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_bad_elf_rootfs" "" "file://${mock_bad_elf_tar}" >/dev/null 2>&1 || \
   [ -e "${mock_bad_elf_rootfs}/usr/sbin/sing-box" ]; then
   fail "install-sing-box.sh should reject non-ELF payload and leave no destination file"
 else
@@ -749,7 +922,7 @@ mkdir -p "$mock_wrong_arch_dir"
 # 64-bit arm64 (e_machine=0x00b7 LE) fed into amd64 device profile
 printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\267\000mock-arm64-elf\n' > "${mock_wrong_arch_dir}/sing-box"
 tar -czf "$mock_wrong_arch_tar" -C "$tmp_dir" "$(basename "$mock_wrong_arch_dir")"
-if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_wrong_arch_rootfs" "" "file://${mock_wrong_arch_tar}" >/dev/null 2>&1 || \
+if SINGBOX_VERSION_OVERRIDE="v1.15.0-beta.4" ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "$mock_wrong_arch_rootfs" "" "file://${mock_wrong_arch_tar}" >/dev/null 2>&1 || \
   [ -e "${mock_wrong_arch_rootfs}/usr/sbin/sing-box" ]; then
   fail "install-sing-box.sh should reject ELF architecture mismatch and leave no destination file"
 else
@@ -761,7 +934,7 @@ mock_missing_bin_tar="${tmp_dir}/missing-bin.tar.gz"
 mkdir -p "$mock_missing_bin_dir"
 printf 'readme only\n' > "${mock_missing_bin_dir}/README.txt"
 tar -czf "$mock_missing_bin_tar" -C "$tmp_dir" "$(basename "$mock_missing_bin_dir")"
-if ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "${tmp_dir}/missing_bin_rootfs" "" "file://${mock_missing_bin_tar}" >/dev/null 2>&1; then
+if SINGBOX_VERSION_OVERRIDE="v1.15.0-beta.4" ./scripts/install-sing-box.sh install devices/n3160-i210/device.env "${tmp_dir}/missing_bin_rootfs" "" "file://${mock_missing_bin_tar}" >/dev/null 2>&1; then
   fail "install-sing-box.sh should fail when tarball lacks sing-box binary"
 else
   pass "install-sing-box.sh rejects tarball missing sing-box binary"
@@ -783,7 +956,7 @@ SINGBOX_MODE="source"
 SINGBOX_GOARCH="arm64"
 SINGBOX_BUILD_TAGS=" with_utls , with_quic , with_utls , badlinkname "
 EOF
-sb_tags_out="$(./scripts/install-sing-box.sh resolve "$mock_tags_env")"
+sb_tags_out="$(SINGBOX_VERSION_OVERRIDE="1.15.0-beta.4" ./scripts/install-sing-box.sh resolve "$mock_tags_env")"
 if grep -qxF 'SINGBOX_EFFECTIVE_TAGS=with_utls,with_quic,badlinkname,tfogo_checklinkname0' <<< "$sb_tags_out"; then
   pass "install-sing-box.sh trims whitespace and deduplicates SINGBOX_BUILD_TAGS"
 else
@@ -793,7 +966,7 @@ fi
 while IFS='|' read -r bad_label bad_case; do
   mock_bad_env="${tmp_dir}/bad_case.env"
   printf '%b\n' "$bad_case" > "$mock_bad_env"
-  if ./scripts/install-sing-box.sh resolve "$mock_bad_env" >/dev/null 2>&1; then
+  if ./scripts/install-sing-box.sh validate "$mock_bad_env" >/dev/null 2>&1; then
     fail "install-sing-box.sh failed to reject invalid config (${bad_label})"
   else
     pass "install-sing-box.sh rejects invalid config: ${bad_label}"
@@ -804,7 +977,295 @@ invalid SINGBOX_MODE|SINGBOX_ENABLED="true"\nSINGBOX_MODE="invalid"\nSINGBOX_GOA
 relative SINGBOX_INSTALL_PATH|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_INSTALL_PATH="usr/sbin/sing-box"
 directory SINGBOX_INSTALL_PATH|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_INSTALL_PATH="/usr/sbin/"
 unsafe SINGBOX_BUILD_TAGS|SINGBOX_ENABLED="true"\nSINGBOX_MODE="source"\nSINGBOX_GOARCH="arm64"\nSINGBOX_BUILD_TAGS="with_utls;rm"
+unknown channel typo|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_VERSION="latest-bata"
+slash in release version|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX_GOARCH="amd64"\nSINGBOX_VERSION="feat/test"
+non-github repo|SINGBOX_ENABLED="true"\nSINGBOX_MODE="source"\nSINGBOX_GOARCH="arm64"\nSINGBOX_REPO="https://example.com/foo/bar.git"
 EOF
+
+# 13. Unit-test scripts/resolve-release.py and scripts/resolve-vantage.sh (channels, SemVer graduation & fail-fast)
+log_section "Unit-testing scripts/resolve-release.py and scripts/resolve-vantage.sh"
+
+mock_grad_releases="${tmp_dir}/mock-grad-releases.json"
+cat > "$mock_grad_releases" <<'EOF'
+[
+  {"tag_name": "v1.16.0-alpha.1", "draft": false, "prerelease": true, "published_at": "2026-12-22T00:00:00Z", "assets": []},
+  {"tag_name": "v1.15.0", "draft": false, "prerelease": false, "published_at": "2026-12-21T00:00:00Z", "assets": []},
+  {"tag_name": "v1.15.0-rc.1", "draft": false, "prerelease": true, "published_at": "2026-12-20T00:00:00Z", "assets": []},
+  {"tag_name": "v1.15.0-beta.4", "draft": false, "prerelease": true, "published_at": "2026-12-19T00:00:00Z", "assets": []},
+  {"tag_name": "v1.14.12", "draft": false, "prerelease": false, "published_at": "2026-12-23T00:00:00Z", "assets": []}
+]
+EOF
+
+for spec_case in \
+  "latest|v1.15.0" \
+  "latest-beta|v1.15.0" \
+  "latest-prerelease|v1.16.0-alpha.1"; do
+  spec_name="${spec_case%%|*}"
+  expected_tag="${spec_case##*|}"
+  actual_tag="$(./scripts/resolve-release.py --repo SagerNet/sing-box --spec "$spec_name" --releases-file "$mock_grad_releases" --format tag)"
+  if [ "$actual_tag" = "$expected_tag" ]; then
+    pass "resolve-release.py channel '${spec_name}' selects ${expected_tag} (SemVer graduation & backport order)"
+  else
+    fail "resolve-release.py channel '${spec_name}' expected ${expected_tag}, got '${actual_tag}'"
+  fi
+done
+
+mock_vantage_releases="${tmp_dir}/mock-vantage-releases.json"
+cat > "$mock_vantage_releases" <<'EOF'
+[
+  {"tag_name": "v1.4.2-rc.1", "draft": false, "prerelease": true, "published_at": "2026-12-20T12:00:00Z", "assets": []},
+  {"tag_name": "v1.4.1", "draft": false, "prerelease": false, "published_at": "2026-12-20T10:34:07Z", "assets": []},
+  {"tag_name": "v1.4.0", "draft": false, "prerelease": false, "published_at": "2026-12-18T22:16:23Z", "assets": []},
+  {"tag_name": "1.3.10-test.1", "draft": false, "prerelease": true, "published_at": "2026-12-18T08:26:48Z", "assets": []},
+  {"tag_name": "v1.3.9", "draft": false, "prerelease": false, "published_at": "2026-12-17T11:54:45Z", "assets": []}
+]
+EOF
+
+vantage_out="$(VANTAGE_VERSION_OVERRIDE="latest" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
+if grep -qxF 'VANTAGE_ENABLED=true' <<< "$vantage_out" && \
+  grep -qxF 'VANTAGE_VERSION_SPEC=latest' <<< "$vantage_out" && \
+  grep -qxF 'VANTAGE_REF=v1.4.1' <<< "$vantage_out"; then
+  pass "resolve-vantage.sh resolves latest stable v1.4.1 and skips prerelease/test tags"
+else
+  fail "resolve-vantage.sh latest resolve unexpected: ${vantage_out}"
+fi
+
+vantage_no_seed="$(VANTAGE_VERSION_OVERRIDE="latest" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve)"
+if grep -qxF 'VANTAGE_ENABLED=true' <<< "$vantage_no_seed" && \
+  grep -qxF 'VANTAGE_REF=v1.4.1' <<< "$vantage_no_seed"; then
+  pass "resolve-vantage.sh resolves cleanly when seed_config argument is omitted"
+else
+  fail "resolve-vantage.sh resolve without seed_config unexpected: ${vantage_no_seed}"
+fi
+
+vantage_beta="$(VANTAGE_VERSION_OVERRIDE="latest-beta" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
+if grep -qxF 'VANTAGE_REF=v1.4.2-rc.1' <<< "$vantage_beta"; then
+  pass "resolve-vantage.sh supports latest-beta override"
+else
+  fail "resolve-vantage.sh latest-beta override unexpected: ${vantage_beta}"
+fi
+
+vantage_pin="$(VANTAGE_VERSION_OVERRIDE="1.3.10-test.1" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
+if grep -qxF 'VANTAGE_REF=1.3.10-test.1' <<< "$vantage_pin"; then
+  pass "resolve-vantage.sh preserves exact non-v pinned tag offline"
+else
+  fail "resolve-vantage.sh pinned tag unexpected: ${vantage_pin}"
+fi
+
+mock_no_vantage_seed="${tmp_dir}/no-vantage.seed.config"
+printf 'CONFIG_TARGET_x86_64=y\n' > "$mock_no_vantage_seed"
+vantage_disabled="$(./scripts/resolve-vantage.sh resolve "$mock_no_vantage_seed")"
+if grep -qxF 'VANTAGE_ENABLED=false' <<< "$vantage_disabled" && \
+  grep -qxF 'VANTAGE_REF=' <<< "$vantage_disabled"; then
+  pass "resolve-vantage.sh disables cleanly without API call when seed.config omits Vantage"
+else
+  fail "resolve-vantage.sh disabled seed test unexpected: ${vantage_disabled}"
+fi
+
+for bad_vantage_spec in "latest-bata" "-foo" "." "foo//bar" "../bad" "v1.4.1."; do
+  rc=0
+  ./scripts/resolve-vantage.sh validate "$bad_vantage_spec" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    pass "resolve-vantage.sh rejects invalid spec with business error (exit 1): '${bad_vantage_spec}'"
+  else
+    fail "resolve-vantage.sh expected exit 1 for invalid spec '${bad_vantage_spec}', got rc=${rc}"
+  fi
+done
+
+if ./scripts/resolve-release.py --repo SagerNet/sing-box --spec latest-bata --validate-only >/dev/null 2>&1; then
+  fail "resolve-release.py should reject unknown dynamic channel typo"
+else
+  pass "resolve-release.py rejects unknown dynamic channel typo"
+fi
+
+if ./scripts/resolve-release.py --repo SagerNet/sing-box --spec latest-beta --require-asset 'nonexistent-{version}.tar.gz' --releases-file "$mock_sb_releases" >/dev/null 2>&1; then
+  fail "resolve-release.py should fail when no release has required asset"
+else
+  pass "resolve-release.py fails clearly when required asset is absent from all releases"
+fi
+
+mock_empty_releases="${tmp_dir}/empty-releases.json"
+printf '[]\n' > "$mock_empty_releases"
+if ./scripts/resolve-release.py --repo SagerNet/sing-box --spec latest --releases-file "$mock_empty_releases" >/dev/null 2>&1; then
+  fail "resolve-release.py should fail on empty releases feed"
+else
+  pass "resolve-release.py fails clearly on empty releases feed"
+fi
+
+if ./scripts/resolve-release.py --repo SagerNet/sing-box --spec latest --require-asset 'bad-{unknown}.tar.gz' --validate-only >/dev/null 2>&1; then
+  fail "resolve-release.py should reject unsupported asset placeholder"
+else
+  pass "resolve-release.py rejects unsupported asset placeholder"
+fi
+
+# In-process unit tests for pagination, gzip, transient retries, asset state, prerelease flags, and newline boundary guards
+if python3 -B - <<'PY'
+import contextlib
+import gzip
+import http.client
+import importlib.util
+import io
+import json
+import sys
+import urllib.error
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("resolve_release", Path("scripts/resolve-release.py"))
+mod = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+spec.loader.exec_module(mod)
+
+# 1. Trailing newline in tag_name, prerelease flag mismatches, and non-uploaded asset state
+edge_releases = [
+    {"tag_name": "v9.9.9\n", "draft": False, "prerelease": False, "assets": []},
+    {"tag_name": "v2.0.0", "draft": False, "prerelease": True, "assets": []},
+    {
+        "tag_name": "v1.15.0-beta.5",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": "app-1.15.0-beta.5.tar.gz",
+                "state": "starter",
+                "browser_download_url": "https://github.com/org/repo/releases/download/v1.15.0-beta.5/app-1.15.0-beta.5.tar.gz",
+            }
+        ],
+    },
+    {
+        "tag_name": "v1.15.0-beta.4",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": "app-1.15.0-beta.4.tar.gz",
+                "state": "uploaded",
+                "browser_download_url": "https://github.com/org/repo/releases/download/v1.15.0-beta.4/app-1.15.0-beta.4.tar.gz",
+            }
+        ],
+    },
+    {
+        "tag_name": "v1.14.9",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": "app-1.14.9.tar.gz",
+                "state": "uploaded",
+                "browser_download_url": "https://github.com/org/repo/releases/download/v1.14.9/app-1.14.9.tar.gz",
+            }
+        ],
+    },
+]
+assert mod.select_from_releases("org/repo", "latest", edge_releases, None)["tag"] == "v1.14.9"
+buf = io.StringIO()
+with contextlib.redirect_stderr(buf):
+    picked = mod.select_from_releases("org/repo", "latest-beta", edge_releases, "app-{version}.tar.gz")
+assert picked["tag"] == "v1.15.0-beta.4"
+assert buf.getvalue().count("NOTE: Skipping org/repo v1.15.0-beta.5") == 1
+
+# 2. Multi-page pagination (page 1 has backport + alphas + asset-less beta, page 2 has higher SemVer v1.15.0)
+#    plus gzip Content-Encoding, transient IncompleteRead / HTTP 500 retry, and deduplicated skip logs
+page1 = [
+    {"tag_name": "v1.16.0-alpha.1", "draft": False, "prerelease": True, "assets": []},
+    {"tag_name": "v1.15.1-beta.1", "draft": False, "prerelease": True, "assets": []},
+    {
+        "tag_name": "v1.14.12",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": "app-1.14.12.tar.gz",
+                "state": "uploaded",
+                "browser_download_url": "https://github.com/org/repo/releases/download/v1.14.12/app-1.14.12.tar.gz",
+            }
+        ],
+    },
+]
+page2 = [
+    {
+        "tag_name": "v1.15.0",
+        "draft": False,
+        "prerelease": False,
+        "assets": [
+            {
+                "name": "app-1.15.0.tar.gz",
+                "state": "uploaded",
+                "browser_download_url": "https://github.com/org/repo/releases/download/v1.15.0/app-1.15.0.tar.gz",
+            }
+        ],
+    }
+]
+
+
+class FakeResp:
+    def __init__(self, payload: bytes, headers: dict[str, str]):
+        self._payload = payload
+        self.headers = headers
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+calls = {"p1": 0, "p2": 0}
+
+
+def fake_urlopen(req, timeout=20):
+    assert req.headers.get("Accept-encoding") == "gzip"
+    url = req.full_url
+    if "page=2" in url:
+        calls["p2"] += 1
+        if calls["p2"] == 1:
+            raise http.client.IncompleteRead(b"partial")
+        return FakeResp(gzip.compress(json.dumps(page2).encode("utf-8")), {"Content-Encoding": "gzip"})
+    calls["p1"] += 1
+    if calls["p1"] == 1:
+        raise urllib.error.HTTPError(url, 500, "Internal Server Error", {}, io.BytesIO(b"boom"))
+    return FakeResp(
+        gzip.compress(json.dumps(page1).encode("utf-8")),
+        {
+            "Content-Encoding": "gzip",
+            "Link": '<https://api.github.com/repos/org/repo/releases?per_page=100&page=2>; rel="next"',
+        },
+    )
+
+
+orig_urlopen = mod.urllib.request.urlopen
+orig_sleep = mod.time.sleep
+try:
+    mod.urllib.request.urlopen = fake_urlopen
+    mod.time.sleep = lambda _s: None
+    err_buf = io.StringIO()
+    with contextlib.redirect_stderr(err_buf):
+        res = mod.resolve_release("org/repo", "latest-beta", "app-{version}.tar.gz", None, 2, False)
+    assert res["tag"] == "v1.15.0", res
+    assert calls["p1"] == 2 and calls["p2"] == 2, calls
+    assert err_buf.getvalue().count("NOTE: Skipping org/repo v1.15.1-beta.1") == 1, err_buf.getvalue()
+
+    # Verify HTTP 403 with headers=None fails cleanly as ResolverError (no AttributeError)
+    def fake_403(req, timeout=20):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", None, io.BytesIO(b"denied"))
+
+    mod.urllib.request.urlopen = fake_403
+    try:
+        mod.resolve_release("org/repo", "latest", None, None, 2, False)
+        raise AssertionError("Expected ResolverError on HTTP 403")
+    except mod.ResolverError as exc:
+        assert "HTTP 403" in str(exc)
+finally:
+    mod.urllib.request.urlopen = orig_urlopen
+    mod.time.sleep = orig_sleep
+PY
+then
+  pass "resolve-release.py passes multi-page SemVer, gzip, retry, asset state, prerelease & newline boundary tests"
+else
+  fail "resolve-release.py extended Python unit tests failed"
+fi
 
 printf '\n=== Repository check finished with %d failure(s) ===\n' "$failures"
 if [ "$failures" -gt 0 ]; then

@@ -22,6 +22,16 @@ on:
         type: string
         required: false
         default: ""
+      singbox_version:
+        description: Override sing-box version/channel (e.g. latest, latest-beta, 1.14.10); leave empty to use common/sing-box.env
+        type: string
+        required: false
+        default: ""
+      vantage_version:
+        description: Override Vantage feed version/channel (e.g. latest, v1.4.1); leave empty to use common/vantage.env
+        type: string
+        required: false
+        default: ""
       use_cache:
         description: Restore and save dl/, .ccache/, and sing-box Go module caches
         type: boolean
@@ -67,6 +77,9 @@ jobs:
           INPUT_DEVICE: ${{ inputs.device }}
           INPUT_REF_OVERRIDE: ${{ inputs.ref_override }}
           INPUT_LAN_IP: ${{ inputs.lan_ip }}
+          INPUT_SINGBOX_VERSION: ${{ inputs.singbox_version }}
+          INPUT_VANTAGE_VERSION: ${{ inputs.vantage_version }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           env_file="devices/${INPUT_DEVICE}/device.env"
           seed_file="devices/${INPUT_DEVICE}/seed.config"
@@ -111,7 +124,16 @@ jobs:
             echo "BUILD_DATE=${build_date}"
             echo "RELEASE_TAG=${release_tag}"
           } >> "$GITHUB_ENV"
-          ./scripts/install-sing-box.sh resolve "$env_file" >> "$GITHUB_ENV"
+
+          singbox_env="$(SINGBOX_VERSION_OVERRIDE="$INPUT_SINGBOX_VERSION" ./scripts/install-sing-box.sh resolve "$env_file")"
+          printf '%s\n' "$singbox_env" >> "$GITHUB_ENV"
+          echo "=== Resolved sing-box ==="
+          printf '%s\n' "$singbox_env"
+
+          vantage_env="$(VANTAGE_VERSION_OVERRIDE="$INPUT_VANTAGE_VERSION" ./scripts/resolve-vantage.sh resolve "$seed_file")"
+          printf '%s\n' "$vantage_env" >> "$GITHUB_ENV"
+          echo "=== Resolved Vantage ==="
+          printf '%s\n' "$vantage_env"
 
       - name: Free disk space (>= 30 GiB)
         run: |
@@ -169,11 +191,12 @@ jobs:
 
       - name: Update and install feeds
         run: |
-          if [ -f common/feeds.conf.append ]; then
+          if [ "${VANTAGE_ENABLED:-false}" = "true" ]; then
             if [ -s openwrt/feeds.conf.default ] && [ -n "$(tail -c 1 openwrt/feeds.conf.default)" ]; then
               printf '\n' >> openwrt/feeds.conf.default
             fi
-            cat common/feeds.conf.append >> openwrt/feeds.conf.default
+            printf 'src-git vantage %s;%s\n' "${VANTAGE_REPO}" "${VANTAGE_REF}" >> openwrt/feeds.conf.default
+            echo "Injected Vantage feed: src-git vantage ${VANTAGE_REPO};${VANTAGE_REF}"
           fi
           cd openwrt
           ./scripts/feeds update -a
@@ -185,7 +208,10 @@ jobs:
               echo "VANTAGE_REF=${vantage_ref}" >> "$GITHUB_ENV"
             fi
             echo "VANTAGE_COMMIT=${vantage_commit}" >> "$GITHUB_ENV"
-            echo "Checked out Vantage feed @ ${vantage_ref:-HEAD} (${vantage_commit})"
+            echo "Checked out Vantage feed @ ${vantage_ref:-${VANTAGE_REF:-HEAD}} (${vantage_commit})"
+          elif [ "${VANTAGE_ENABLED:-false}" = "true" ]; then
+            echo "ERROR: Expected feeds/vantage/.git after feeds update, but directory is missing" >&2
+            exit 1
           fi
 
       - name: Cache dl/ sources
@@ -284,6 +310,10 @@ jobs:
 
       - name: Install sing-box binary
         if: ${{ env.SINGBOX_ENABLED == 'true' }}
+        env:
+          SINGBOX_RESOLVED_VERSION: ${{ env.SINGBOX_VERSION }}
+          SINGBOX_RESOLVED_GIT_REF: ${{ env.SINGBOX_GIT_REF }}
+          SINGBOX_RESOLVED_RELEASE_URL: ${{ env.SINGBOX_RELEASE_URL }}
         run: |
           ./scripts/install-sing-box.sh install \
             "devices/${DEVICE_NAME}/device.env" \

@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# Unified sing-box resolver & installer supporting two per-device modes:
+# Unified sing-box validator, resolver & installer supporting two per-device modes:
 #   - release : Download official static musl tarball from GitHub Releases (full features + naive)
 #   - source  : Cross-compile pure-Go static binary from source with custom build tags
 #
 # Usage:
-#   ./scripts/install-sing-box.sh resolve <device.env>
+#   ./scripts/install-sing-box.sh validate <device.env> [version_override]
+#   ./scripts/install-sing-box.sh resolve <device.env> [version_override]
 #   ./scripts/install-sing-box.sh install <device.env> <rootfs_files_dir> [github_env_file] [release_url_override]
+#
+# Optional environment variables:
+#   SINGBOX_VERSION_OVERRIDE     : Override SINGBOX_VERSION (channel policy or explicit version/ref)
+#   SINGBOX_RESOLVED_GIT_REF     : Pre-resolved exact git tag/ref from 'resolve' (skips API & re-normalization)
+#   SINGBOX_RESOLVED_VERSION     : Pre-resolved version string paired with SINGBOX_RESOLVED_GIT_REF
+#   SINGBOX_RESOLVED_RELEASE_URL : Pre-resolved release asset URL from 'resolve' (used in release mode)
+#   SINGBOX_RELEASES_FILE        : Local GitHub Releases JSON fixture for offline testing
+#   GITHUB_TOKEN                 : Authenticated GitHub API token (recommended in CI)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEFAULTS_FILE="${REPO_ROOT}/common/sing-box.env"
+RESOLVER_SCRIPT="${SCRIPT_DIR}/resolve-release.py"
 
 # Internal OpenWrt / Go 1.23+ build constants
 RELEASE_LIBC="musl"
@@ -27,9 +37,17 @@ trap cleanup EXIT
 
 usage() {
   echo "Usage:" >&2
-  echo "  $0 resolve <device.env>" >&2
+  echo "  $0 validate <device.env> [version_override]" >&2
+  echo "  $0 resolve <device.env> [version_override]" >&2
   echo "  $0 install <device.env> <rootfs_files_dir> [github_env_file] [release_url_override]" >&2
   exit 1
+}
+
+trim() {
+  local val="$1"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  printf '%s' "$val"
 }
 
 merge_tags() {
@@ -38,8 +56,7 @@ merge_tags() {
   local -a items=()
   IFS=',' read -r -a items <<< "$combined"
   for item in "${items[@]}"; do
-    item="${item#"${item%%[![:space:]]*}"}"
-    item="${item%"${item##*[![:space:]]}"}"
+    item="$(trim "$item")"
     [ -n "$item" ] || continue
     if [[ ! "$item" =~ ^[A-Za-z0-9_]+$ ]]; then
       echo "ERROR: Invalid Go build tag '${item}'" >&2
@@ -93,9 +110,14 @@ verify_elf() {
 
 load_config() {
   local device_env="$1"
+  local arg_override="${2:-}"
 
   if [ ! -f "$DEFAULTS_FILE" ] || [ ! -f "$device_env" ]; then
     echo "ERROR: Missing config file (${DEFAULTS_FILE} or ${device_env})" >&2
+    exit 1
+  fi
+  if [ ! -x "$RESOLVER_SCRIPT" ]; then
+    echo "ERROR: Missing executable resolver script: ${RESOLVER_SCRIPT}" >&2
     exit 1
   fi
 
@@ -113,21 +135,10 @@ load_config() {
   # shellcheck disable=SC1090
   source "$device_env"
 
-  local raw_version="${SINGBOX_VERSION:-}"
-  if [ -z "$raw_version" ] || [[ ! "$raw_version" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$raw_version" == *..* ]]; then
-    echo "ERROR: Invalid or empty SINGBOX_VERSION '${raw_version}' in ${DEFAULTS_FILE}" >&2
-    exit 1
-  fi
-
-  if [[ "$raw_version" =~ ^v([0-9]+\.[0-9]+.*)$ ]]; then
-    RESOLVED_VERSION="${BASH_REMATCH[1]}"
-    RESOLVED_GIT_REF="v${RESOLVED_VERSION}"
-  elif [[ "$raw_version" =~ ^[0-9]+\.[0-9]+ ]]; then
-    RESOLVED_VERSION="${raw_version}"
-    RESOLVED_GIT_REF="v${RESOLVED_VERSION}"
-  else
-    RESOLVED_VERSION="${raw_version}"
-    RESOLVED_GIT_REF="${raw_version}"
+  local override_raw
+  override_raw="$(trim "$arg_override")"
+  if [ -z "$override_raw" ]; then
+    override_raw="$(trim "${SINGBOX_VERSION_OVERRIDE:-}")"
   fi
 
   RESOLVED_ENABLED="${SINGBOX_ENABLED:-false}"
@@ -140,18 +151,35 @@ load_config() {
   esac
 
   RESOLVED_MODE="${SINGBOX_MODE:-source}"
-  RESOLVED_REPO="${SINGBOX_REPO:-}"
-  RESOLVED_GO_VERSION="${SINGBOX_GO_VERSION:-1.27}"
-  RESOLVED_GOARCH="${SINGBOX_GOARCH:-}"
+  RESOLVED_REPO="$(trim "${SINGBOX_REPO:-}")"
+  RESOLVED_VERSION_SPEC="$(trim "${override_raw:-${SINGBOX_VERSION:-}}")"
+  RESOLVED_GO_VERSION="$(trim "${SINGBOX_GO_VERSION:-1.27}")"
+  RESOLVED_GOARCH="$(trim "${SINGBOX_GOARCH:-}")"
   RESOLVED_INSTALL_PATH="${SINGBOX_INSTALL_PATH:-/usr/sbin/sing-box}"
+  RESOLVED_VERSION=""
+  RESOLVED_GIT_REF=""
   RESOLVED_RELEASE_ASSET=""
   RESOLVED_RELEASE_URL=""
   RESOLVED_TAGS=""
 
+  if [ -z "$RESOLVED_REPO" ] || [[ "$RESOLVED_REPO" != https://github.com/* ]]; then
+    echo "ERROR: SINGBOX_REPO must be an https://github.com/... URL in ${DEFAULTS_FILE}" >&2
+    exit 1
+  fi
+  if [ -z "$RESOLVED_VERSION_SPEC" ]; then
+    echo "ERROR: Invalid or empty SINGBOX_VERSION in ${DEFAULTS_FILE}" >&2
+    exit 1
+  fi
+
+  "$RESOLVER_SCRIPT" \
+    --repo="$RESOLVED_REPO" \
+    --spec="$RESOLVED_VERSION_SPEC" \
+    --validate-only >/dev/null
+
   [ "$RESOLVED_ENABLED" = "true" ] || return 0
 
-  if [ -z "$RESOLVED_REPO" ] || [ -z "$RESOLVED_GOARCH" ]; then
-    echo "ERROR: SINGBOX_REPO and SINGBOX_GOARCH are required when SINGBOX_ENABLED=true" >&2
+  if [ -z "$RESOLVED_GOARCH" ]; then
+    echo "ERROR: SINGBOX_GOARCH is required when SINGBOX_ENABLED=true" >&2
     exit 1
   fi
   case "$RESOLVED_GOARCH" in
@@ -168,13 +196,10 @@ load_config() {
 
   case "$RESOLVED_MODE" in
     release)
-      if [[ "$RESOLVED_VERSION" == */* ]]; then
-        echo "ERROR: SINGBOX_VERSION '${RESOLVED_VERSION}' cannot contain '/' in release mode" >&2
+      if [[ "$RESOLVED_VERSION_SPEC" == */* ]]; then
+        echo "ERROR: SINGBOX_VERSION '${RESOLVED_VERSION_SPEC}' cannot contain '/' in release mode" >&2
         exit 1
       fi
-      local repo_base="${RESOLVED_REPO%.git}"
-      RESOLVED_RELEASE_ASSET="sing-box-${RESOLVED_VERSION}-linux-${RESOLVED_GOARCH}-${RELEASE_LIBC}.tar.gz"
-      RESOLVED_RELEASE_URL="${repo_base}/releases/download/${RESOLVED_GIT_REF}/${RESOLVED_RELEASE_ASSET}"
       ;;
     source)
       RESOLVED_TAGS="$(merge_tags "${SINGBOX_BUILD_TAGS:-}" "$COMPAT_TAGS")"
@@ -186,17 +211,115 @@ load_config() {
   esac
 }
 
+resolve_version() {
+  [ "$RESOLVED_ENABLED" = "true" ] || return 0
+
+  local repo_base="${RESOLVED_REPO%/}"
+  repo_base="${repo_base%.git}"
+  local asset_template="sing-box-{version}-linux-${RESOLVED_GOARCH}-${RELEASE_LIBC}.tar.gz"
+
+  # Fast path for CI handoff: preserve exact resolved git ref, version, and asset URL without API call or re-normalization.
+  local pre_ref pre_ver pre_url
+  pre_ref="$(trim "${SINGBOX_RESOLVED_GIT_REF:-}")"
+  pre_ver="$(trim "${SINGBOX_RESOLVED_VERSION:-}")"
+  pre_url="$(trim "${SINGBOX_RESOLVED_RELEASE_URL:-}")"
+
+  if [ -n "$pre_ref" ]; then
+    local pre_line pre_tag pre_stripped pre_dynamic pre_unused
+    pre_line="$("$RESOLVER_SCRIPT" --repo="$RESOLVED_REPO" --spec="$pre_ref" --require-pinned --format=pipe)"
+    IFS='|' read -r pre_tag pre_stripped pre_dynamic pre_unused <<< "$pre_line"
+    : "${pre_dynamic}" "${pre_unused}"
+
+    RESOLVED_GIT_REF="$pre_tag"
+    if [ -n "$pre_ver" ]; then
+      "$RESOLVER_SCRIPT" --repo="$RESOLVED_REPO" --spec="$pre_ver" --require-pinned --validate-only >/dev/null
+      RESOLVED_VERSION="$pre_ver"
+    else
+      RESOLVED_VERSION="$pre_stripped"
+    fi
+
+    if [ "$RESOLVED_MODE" = "release" ]; then
+      if [[ "$RESOLVED_VERSION" == */* ]] || [[ "$RESOLVED_GIT_REF" == */* ]]; then
+        echo "ERROR: Pre-resolved sing-box version/ref cannot contain '/' in release mode" >&2
+        exit 1
+      fi
+      RESOLVED_RELEASE_ASSET="sing-box-${RESOLVED_VERSION}-linux-${RESOLVED_GOARCH}-${RELEASE_LIBC}.tar.gz"
+      if [ -n "$pre_url" ]; then
+        if [[ "$pre_url" != https://github.com/* ]] || [[ "$pre_url" == *[[:space:]]* ]]; then
+          echo "ERROR: Invalid SINGBOX_RESOLVED_RELEASE_URL '${pre_url}'" >&2
+          exit 1
+        fi
+        RESOLVED_RELEASE_URL="$pre_url"
+      else
+        RESOLVED_RELEASE_URL="${repo_base}/releases/download/${RESOLVED_GIT_REF}/${RESOLVED_RELEASE_ASSET}"
+      fi
+    fi
+    return 0
+  fi
+
+  local -a resolver_args=(
+    "--repo=${RESOLVED_REPO}"
+    "--spec=${RESOLVED_VERSION_SPEC}"
+    "--format=pipe"
+  )
+  if [ "$RESOLVED_MODE" = "release" ]; then
+    resolver_args+=("--require-asset=${asset_template}")
+  fi
+  if [ -n "${SINGBOX_RELEASES_FILE:-}" ]; then
+    resolver_args+=("--releases-file=${SINGBOX_RELEASES_FILE}")
+  fi
+
+  local resolved_line resolved_tag resolved_ver resolved_dynamic resolved_asset_url
+  resolved_line="$("$RESOLVER_SCRIPT" "${resolver_args[@]}")"
+  IFS='|' read -r resolved_tag resolved_ver resolved_dynamic resolved_asset_url <<< "$resolved_line"
+
+  if [ -z "$resolved_tag" ] || [ -z "$resolved_ver" ]; then
+    echo "ERROR: Failed to resolve sing-box version for spec '${RESOLVED_VERSION_SPEC}'" >&2
+    exit 1
+  fi
+
+  if [ "$resolved_dynamic" = "true" ]; then
+    RESOLVED_GIT_REF="$resolved_tag"
+    RESOLVED_VERSION="$resolved_ver"
+  elif [[ "$resolved_tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.+].*)?$ ]]; then
+    # Convenience shorthand: allow pinning e.g. '1.14.10' or '1.15.0-beta.2' without 'v' prefix.
+    RESOLVED_VERSION="$resolved_tag"
+    RESOLVED_GIT_REF="v${resolved_tag}"
+  else
+    RESOLVED_GIT_REF="$resolved_tag"
+    RESOLVED_VERSION="$resolved_ver"
+  fi
+
+  if [ "$RESOLVED_MODE" = "release" ]; then
+    RESOLVED_RELEASE_ASSET="sing-box-${RESOLVED_VERSION}-linux-${RESOLVED_GOARCH}-${RELEASE_LIBC}.tar.gz"
+    RESOLVED_RELEASE_URL="${resolved_asset_url:-${repo_base}/releases/download/${RESOLVED_GIT_REF}/${RESOLVED_RELEASE_ASSET}}"
+  fi
+}
+
+cmd_validate() {
+  if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    usage
+  fi
+  load_config "$1" "${2:-}"
+}
+
 cmd_resolve() {
-  [ "$#" -eq 1 ] || usage
-  load_config "$1"
+  if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    usage
+  fi
+  load_config "$1" "${2:-}"
+  resolve_version
   cat <<EOF
 SINGBOX_ENABLED=${RESOLVED_ENABLED}
 SINGBOX_MODE=${RESOLVED_MODE}
+SINGBOX_VERSION_SPEC=${RESOLVED_VERSION_SPEC}
 SINGBOX_VERSION=${RESOLVED_VERSION}
+SINGBOX_GIT_REF=${RESOLVED_GIT_REF}
 SINGBOX_GO_VERSION=${RESOLVED_GO_VERSION}
 SINGBOX_GOARCH=${RESOLVED_GOARCH}
 SINGBOX_INSTALL_PATH=${RESOLVED_INSTALL_PATH}
 SINGBOX_RELEASE_ASSET=${RESOLVED_RELEASE_ASSET}
+SINGBOX_RELEASE_URL=${RESOLVED_RELEASE_URL}
 SINGBOX_EFFECTIVE_TAGS=${RESOLVED_TAGS}
 EOF
 }
@@ -289,11 +412,12 @@ cmd_install() {
   local env_out="${3:-}"
   local url_override="${4:-}"
 
-  load_config "$device_env"
+  load_config "$device_env" ""
   if [ "$RESOLVED_ENABLED" != "true" ]; then
     echo "sing-box is disabled for ${device_env}; skipping."
     return 0
   fi
+  resolve_version
 
   WORK_DIR="$(mktemp -d)"
   STAGED_COMMIT=""
@@ -342,7 +466,8 @@ cmd_install() {
 subcmd="$1"
 shift
 case "$subcmd" in
-  resolve) cmd_resolve "$@" ;;
-  install) cmd_install "$@" ;;
-  *)       usage ;;
+  validate) cmd_validate "$@" ;;
+  resolve)  cmd_resolve "$@" ;;
+  install)  cmd_install "$@" ;;
+  *)        usage ;;
 esac

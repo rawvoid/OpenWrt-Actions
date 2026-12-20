@@ -17,14 +17,16 @@ OpenWrt-Actions/
 │       ├── build.yml                      # 通用多设备/多变种构建工作流
 │       └── lint.yml                       # Push / PR 自动语法、ShellCheck 与配置同步校验
 ├── scripts/
+│   ├── resolve-release.py                 # 统一 GitHub Releases 语义化版本与资产就绪解析器
+│   ├── resolve-vantage.sh                 # Vantage 源配置校验与版本解析（支持 latest 正式版自动追踪与覆盖）
 │   ├── install-sing-box.sh                # 统一版本解析与 sing-box 注入（支持 release 官方 musl 包与 source 精简编译）
 │   ├── collect-artifacts.sh               # 固件收集、SHA256 校验与 Release Notes 生成
 │   ├── configure-lan-ip.sh                # 默认 LAN IP 合法性校验与 config_generate 注入
 │   ├── fetch-vantage-key.sh               # 构建期下载并校验 Vantage 官方 APK 签名公钥（SHA-256 锁定）
 │   └── test-repo.sh                       # 仓库一致性、脚本静态检查与单元测试
 ├── common/
-│   ├── feeds.conf.append                  # 跨设备公共自定义 feeds（统一锁定 Vantage 正式版 Tag）
-│   ├── sing-box.env                       # 统一管理 sing-box 仓库、版本、Go 版本与安装路径
+│   ├── vantage.env                        # 统一管理 Vantage 仓库与版本策略（默认 latest 正式版，构建期自动解析）
+│   ├── sing-box.env                       # 统一管理 sing-box 仓库、版本策略（默认 latest-beta）、Go 基线与安装路径
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       ├── etc/
 │       │   └── uci-defaults/
@@ -70,6 +72,8 @@ OpenWrt-Actions/
    - `device`：目标设备目录名（可选 `n3160-i210`、`redmi-ax6-stock`、`redmi-ax6-stock-nss`）。
    - `ref_override`：临时覆盖 `device.env` 中的 `UPSTREAM_REF`（例如测试新 tag `v25.12.3`），留空则使用默认值。
    - `lan_ip`：动态覆盖 `device.env` 中的 `DEFAULT_LAN_IP`（仅支持 RFC1918 私网 IPv4，如 `10.11.1.1`、`192.168.10.1`），留空则使用 `device.env` 默认值（若也为空则沿用上游 `192.168.1.1`）；通过修改 `package/base-files/files/bin/config_generate` 生效（首次刷机与重置生效，保留配置升级不覆盖）。
+   - `singbox_version`：临时覆盖 [common/sing-box.env](common/sing-box.env) 中的版本策略（支持 `latest`、`latest-beta`、`latest-prerelease` 或具体版本号如 `1.14.10`、`1.15.0-beta.2`），留空默认自动追最新 `latest-beta`（正式版发布时自动毕业升级，排除 `alpha`）。
+   - `vantage_version`：临时覆盖 [common/vantage.env](common/vantage.env) 中的版本策略（支持 `latest`、`latest-beta`、`latest-prerelease` 或具体 Tag 如 `v1.4.1`），留空默认自动追最新正式版 `latest`（自动跳过 `-test` 等预发布版）。
    - `use_cache`：是否启用分层的 `dl/`、`.ccache/` 与 `sing-box` Go 模块缓存（默认 `true`）。
    - `publish_release`：是否自动发布带设备前缀的 GitHub Release（Tag 格式为 `<device>-<ref>-YYYYMMDD-r<run_number>`，默认 `true`）。
    - `ssh_debug`：是否在下载/编译前挂载 `tmate` 调试终端（默认 `false`，强制启用 `limit-access-to-actor: true`，需在个人 GitHub 账号中预先配置 SSH 公钥）。
@@ -88,7 +92,8 @@ OpenWrt-Actions/
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
 | --- | --- | --- |
-| `sing-box` 版本 | [common/sing-box.env](common/sing-box.env) | 统一管理 `SINGBOX_VERSION`、`SINGBOX_GO_VERSION` 与 `/usr/sbin/sing-box` 路径（`n3160-i210` 拉取官方 musl 全量包，AX6 源码精简编译 `with_utls,with_quic`） |
+| `sing-box` 版本策略 | [common/sing-box.env](common/sing-box.env) / `singbox_version` | 默认 `latest-beta` 构建期自动解析最高 SemVer 稳定/Beta/RC 版本（`release` 模式同步校验 musl 资产就绪）；支持改为 `latest` / `latest-prerelease` 或具体版本冻结，也可在触发工作流时通过 `singbox_version` 临时覆盖 |
+| `Vantage` 版本策略 | [common/vantage.env](common/vantage.env) / `vantage_version` | 默认 `latest` 构建期自动解析最新正式版 Tag（过滤 `-test` 预发布版）并注入 `feeds.conf.default`；支持在触发工作流时通过 `vantage_version` 临时回退或指定版本 |
 | 默认 LAN IP | [device.env](devices/n3160-i210/device.env) / `lan_ip` | 默认 `10.11.1.1`，支持在触发构建时通过 `lan_ip` 输入框动态覆盖 |
 | 根分区大小 | [seed.config](devices/n3160-i210/seed.config) | 修改 `CONFIG_TARGET_ROOTFS_PARTSIZE=1024`（同步更新 `verify.sh` 中对应数值） |
 | DDNS 服务商子包 | [seed.config](devices/n3160-i210/seed.config) | 取消注释 `ddns-scripts-dnspod` / `ddns-scripts-dnspod-v3` / `ddns-scripts-huaweicloud` / `ddns-scripts-cnkuai` |
