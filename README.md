@@ -17,20 +17,22 @@ OpenWrt-Actions/
 │       ├── build.yml                      # 通用多设备/多变种构建工作流
 │       └── lint.yml                       # Push / PR 自动语法、ShellCheck 与配置同步校验
 ├── scripts/
-│   ├── resolve-release.py                 # 统一 GitHub Releases 语义化版本与资产就绪解析器
-│   ├── resolve-vantage.sh                 # Vantage 源配置校验与版本解析（支持 latest 正式版自动追踪与覆盖）
+│   ├── resolve-release.py                 # 统一 GitHub Releases 语义化版本（含 -rN 修订号）与资产就绪解析器
+│   ├── manage-feeds.sh                    # 数据驱动外部 OpenWrt Feed 全生命周期管理（校验/解析/注入/记录/APK 源落盘/摘要）
 │   ├── install-sing-box.sh                # 统一版本解析与 sing-box 注入（支持 release 官方 musl 包与 source 精简编译）
 │   ├── collect-artifacts.sh               # 固件收集、SHA256 校验与 Release Notes 生成
 │   ├── configure-lan-ip.sh                # 默认 LAN IP 合法性校验与 config_generate 注入
-│   ├── fetch-vantage-key.sh               # 构建期下载并校验 Vantage 官方 APK 签名公钥（SHA-256 锁定）
+│   ├── fetch-apk-key.sh                   # 构建期下载并校验第三方 APK 源签名公钥（SHA-256 锁定）
 │   └── test-repo.sh                       # 仓库一致性、脚本静态检查与单元测试
 ├── common/
-│   ├── vantage.env                        # 统一管理 Vantage 仓库与版本策略（默认 latest 正式版，构建期自动解析）
+│   ├── feeds/                             # 数据驱动外部 OpenWrt Feed 定义目录（新增插件只需在此添加 <name>.env）
+│   │   ├── vantage.env                    # Vantage 仓库、版本策略（默认 latest）与签名 APK 源定义
+│   │   └── nimbus.env                     # Nimbus 仓库、版本策略（默认 latest-beta）、包版本变量与签名 APK 源定义
 │   ├── sing-box.env                       # 统一管理 sing-box 仓库、版本策略（默认 latest-beta）、Go 基线与安装路径
 │   └── files/                             # 跨设备通用预置文件（先拷入构建目录）
 │       ├── etc/
 │       │   └── uci-defaults/
-│       │       └── 99-z0-common           # 通用初始化（时区、NTP、USTC apk 镜像源、Vantage 默认主题与签名源）
+│       │       └── 99-z0-common           # 通用初始化（时区、NTP、USTC apk 镜像源与 Vantage 默认主题）
 │       └── usr/
 │           └── sbin/
 │               └── net-wizard             # 交互式网络初始化向导（主路由 PPPoE/DHCP/静态 与 旁路由自动探测/手动切换）
@@ -73,7 +75,7 @@ OpenWrt-Actions/
    - `ref_override`：临时覆盖 `device.env` 中的 `UPSTREAM_REF`（例如测试新 tag `v25.12.3`），留空则使用默认值。
    - `lan_ip`：动态覆盖 `device.env` 中的 `DEFAULT_LAN_IP`（仅支持 RFC1918 私网 IPv4，如 `10.11.1.1`、`192.168.10.1`），留空则使用 `device.env` 默认值（若也为空则沿用上游 `192.168.1.1`）；通过修改 `package/base-files/files/bin/config_generate` 生效（首次刷机与重置生效，保留配置升级不覆盖）。
    - `singbox_version`：临时覆盖 [common/sing-box.env](common/sing-box.env) 中的版本策略（支持 `latest`、`latest-beta`、`latest-prerelease` 或具体版本号如 `1.14.10`、`1.15.0-beta.2`），留空默认自动追最新 `latest-beta`（正式版发布时自动毕业升级，排除 `alpha`）。
-   - `vantage_version`：临时覆盖 [common/vantage.env](common/vantage.env) 中的版本策略（支持 `latest`、`latest-beta`、`latest-prerelease` 或具体 Tag 如 `v1.4.1`），留空默认自动追最新正式版 `latest`（自动跳过 `-test` 等预发布版）。
+   - `feed_versions`：临时覆盖 [common/feeds/](common/feeds/) 下外部 OpenWrt Feed 的版本策略（逗号分隔 `name=spec`，如 `vantage=v1.4.1,nimbus=main`），留空默认按各 `.env` 策略自动解析（Vantage 默认 `latest` 正式版，Nimbus 默认 `latest-beta` 并自动对齐上游 `apk` 包版本号；注：若覆盖为未打标的 `main` 分支提交，Nimbus 将使用上游 Makefile 默认版本 `0.1.0-r1`）。
    - `use_cache`：是否启用分层的 `dl/`、`.ccache/` 与 `sing-box` Go 模块缓存（默认 `true`）。
    - `publish_release`：是否自动发布带设备前缀的 GitHub Release（Tag 格式为 `<device>-<ref>-YYYYMMDD-r<run_number>`，默认 `true`）。
    - `ssh_debug`：是否在下载/编译前挂载 `tmate` 调试终端（默认 `false`，强制启用 `limit-access-to-actor: true`，需在个人 GitHub 账号中预先配置 SSH 公钥）。
@@ -87,13 +89,14 @@ OpenWrt-Actions/
 - **固件基线**：ImmortalWrt `v25.12.2`（Linux `6.12`，`firewall4` / `nftables`，`apk` 包管理）。
 - **编译优化**：沿用 OpenWrt/ImmortalWrt 上游默认 `x86/64` 参数（不覆盖 `CONFIG_TARGET_OPTIONS`，避免向裸机 GRUB 注入 SSE/SIMD 指令并保证全 x86_64 物理机/PVE 兼容；内核与 OpenSSL 仍通过运行时 CPUID 自动启用 AES-NI），开启 `ccache`。
 - **镜像输出**：同时生成 Legacy BIOS/MBR（`*squashfs-combined.img.gz`）与 UEFI/GPT（`*squashfs-combined-efi.img.gz`）SquashFS 双镜像，GRUB 菜单超时 `3s`，根分区默认 `1024 MiB`。
-- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-queue` / `kmod-inet-diag` / `kmod-netlink-diag` / `kmod-tun` / `kmod-dummy`，支持 Redirect + TProxy / TUN / NFQUEUE 模式）、纯现代 JS / ucode LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文语言包 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源，禁止 `luci-compat` / `luci-lua-runtime`）、磁盘分区与原生挂载点管理（`parted`、`e2fsprogs`、`blkid`、`block-mount`、`lsblk`、`smartmontools`）、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`jq`、`python3`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
+- **核心功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、Wake-on-LAN、KMS（`vlmcsd`）、UPnP（强制 `miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare，内置 `bind-host` 与 `openssl-util`）、WireGuard、ZeroTier、透明代理内核模块集与 `nftables-json`（`kmod-nft-fib` / `kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-queue` / `kmod-inet-diag` / `kmod-netlink-diag` / `kmod-tun` / `kmod-dummy`）、`Nimbus` 透明代理控制器（`nimbus` + `luci-app-nimbus` + 中文包，首次启动自动识别内置 `/usr/sbin/sing-box` 并预置签名 `apk` 源）、纯现代 JS / ucode LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文语言包 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源，禁止 `luci-compat` / `luci-lua-runtime`）、磁盘分区与原生挂载点管理（`parted`、`e2fsprogs`、`blkid`、`block-mount`、`lsblk`、`smartmontools`）、运维诊断工具（`vim-full`、`htop`、`btop`、`ethtool-full`、`ip-full`、`tcpdump-mini`、`iperf3`、`mtr-nojson`、`bind-dig`、`lm-sensors`、`pciutils`、`jq`、`python3`、`openssh-sftp-server`）；并精简了 `automount`、`kmod-drm-i915` 与 `i915-firmware-dmc`。
 
 ### 常见定制入口
 | 定制项 | 修改位置 | 说明 |
 | --- | --- | --- |
 | `sing-box` 版本策略 | [common/sing-box.env](common/sing-box.env) / `singbox_version` | 默认 `latest-beta` 构建期自动解析最高 SemVer 稳定/Beta/RC 版本（`release` 模式同步校验 musl 资产就绪）；支持改为 `latest` / `latest-prerelease` 或具体版本冻结，也可在触发工作流时通过 `singbox_version` 临时覆盖 |
-| `Vantage` 版本策略 | [common/vantage.env](common/vantage.env) / `vantage_version` | 默认 `latest` 构建期自动解析最新正式版 Tag（过滤 `-test` 预发布版）并注入 `feeds.conf.default`；支持在触发工作流时通过 `vantage_version` 临时回退或指定版本 |
+| `Vantage` 版本策略 | [common/feeds/vantage.env](common/feeds/vantage.env) / `feed_versions` | 默认 `latest` 构建期自动解析最新正式版 Tag（过滤 `-test` 预发布版），构建期直接将公钥与 `vantage.list` 打入 ROM；支持 `feed_versions` 临时覆盖（如 `vantage=v1.4.1`） |
+| `Nimbus` 版本策略 | [common/feeds/nimbus.env](common/feeds/nimbus.env) / `feed_versions` | 默认 `latest-beta` 构建期自动解析最高 SemVer 稳定/Beta/RC Tag（正式版发布后自动毕业），自动映射 `NIMBUS_PKG_VERSION`/`NIMBUS_PKG_RELEASE` 并将公钥与 `nimbus.list` 打入 ROM；支持 `feed_versions` 临时覆盖（如 `nimbus=main`） |
 | 默认 LAN IP | [device.env](devices/n3160-i210/device.env) / `lan_ip` | 默认 `10.11.1.1`，支持在触发构建时通过 `lan_ip` 输入框动态覆盖 |
 | 根分区大小 | [seed.config](devices/n3160-i210/seed.config) | 修改 `CONFIG_TARGET_ROOTFS_PARTSIZE=1024`（同步更新 `verify.sh` 中对应数值） |
 | DDNS 服务商子包 | [seed.config](devices/n3160-i210/seed.config) | 取消注释 `ddns-scripts-dnspod` / `ddns-scripts-dnspod-v3` / `ddns-scripts-huaweicloud` / `ddns-scripts-cnkuai` |
@@ -146,15 +149,20 @@ sysctl kernel.panic net.ipv4.tcp_congestion_control \
   net.netfilter.nf_conntrack_max net.core.netdev_max_backlog \
   net.core.netdev_budget
 
-# 8. 检查 Vantage 默认主题与官方签名 apk 源（后续可定向在线升级 Vantage，切勿盲跑全局 apk upgrade）
+# 8. 检查 Vantage 默认主题与官方签名 apk 源（公钥与 vantage.list 均已打入固件 ROM，切勿盲跑全局 apk upgrade）
 uci -q get luci.main.mediaurlbase
 ls -l /etc/apk/keys/vantage-signing.pem
-cat /etc/apk/repositories.d/customfeeds.list
+cat /etc/apk/repositories.d/vantage.list
 # 在线升级 Vantage：
 # apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
 
-# 9. 检查内置 sing-box 二进制路径与版本
+# 9. 检查内置 sing-box 与 Nimbus（首次启动自动绑定 /usr/sbin/sing-box 并预置官方签名 apk 源）
 which sing-box && sing-box version
+uci -q get nimbus.core.active_bin
+ls -l /etc/apk/keys/nimbus-apk.pem
+cat /etc/apk/repositories.d/nimbus.list
+# 在线升级 Nimbus：
+# apk update && apk upgrade nimbus luci-app-nimbus luci-i18n-nimbus-zh-cn
 ```
 
 ---
@@ -172,7 +180,7 @@ which sing-box && sing-box version
 - **硬件平台**：Qualcomm IPQ8071A（4 核 Cortex-A53 1.4 GHz，支持 ARMv8 CRC/AES/SHA）、512 MiB RAM、128 MiB NAND（原厂双分区 `rootfs` / `rootfs_1` 各 35.75 MiB）、QCN5024（2.4G）+ QCN5054（5G）Wi-Fi 6，无 USB 接口。
 - **编译优化**：`-Os -pipe -mcpu=cortex-a53+crc+crypto`（兼顾原厂分区紧凑体积与硬件加解密性能），开启 `ccache`，并将 SquashFS 块大小设为 `1024 KiB` 以进一步压低固件体积。
 - **镜像输出**：同时输出 `*redmi_ax6-stock-squashfs-factory.ubi`（首次原厂刷入 / U-Boot 刷入）与 `*redmi_ax6-stock-squashfs-sysupgrade.bin`（OpenWrt/ImmortalWrt 后台升级）；内置精简源码编译版 `sing-box`（`/usr/sbin/sing-box`，仅启用 `with_utls,with_quic`）。
-- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集（`kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-queue` / `kmod-inet-diag` / `kmod-netlink-diag` / `kmod-tun` / `kmod-dummy`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
+- **已启用功能**：PPPoE + 原生 IPv6 / DHCPv6-PD、完整版 `wpad-openssl`（WPA3 / 802.11r/k/v）、LuCI HTTPS（`luci-ssl-openssl` + 默认 Vantage 主题与实时仪表盘 `luci-theme-vantage` / `luci-app-vantage` + 中文 + Bootstrap 回退，预置 Vantage 官方签名 `apk` 源）、UPnP（`miniupnpd-nftables`）、DDNS（`ddns-scripts` + 阿里云 + Cloudflare + `openssl-util`，省略 `bind-host`）、Wake-on-LAN、KMS（`vlmcsd`）、透明代理内核模块集与 `nftables-json`（`kmod-nft-fib` / `kmod-nft-tproxy` / `kmod-nft-socket` / `kmod-nft-queue` / `kmod-inet-diag` / `kmod-netlink-diag` / `kmod-tun` / `kmod-dummy`）、`Nimbus` 透明代理控制器（`nimbus` + `luci-app-nimbus` + 中文包，预置签名 `apk` 源并自动识别 `/usr/sbin/sing-box`）、TCP BBR、WireGuard、ZeroTier、运维工具（`openssh-sftp-server`、`curl`、`htop`、`iperf3`、`tcpdump-mini`、`ip-full`、精简版 `vim`）。
 - **512 MiB 内存与原厂分区保护**：`redmi-ax6-stock-nss` 的 `verify.sh` 强制校验 `CONFIG_NSS_MEM_PROFILE_MEDIUM=y` 与 `CONFIG_ATH11K_MEM_PROFILE_512M=y`（阻止 IPQ807x 默认的 1GB 内存配置引发 OOM）；两套档案均禁止误编扩容布局 `redmi_ax6` 镜像、禁止老旧 Lua LuCI 兼容层（`luci-compat` / `luci-lua-runtime`），并剔除 AX6 无硬件对应的 USB / 存储 / PCIe Wi-Fi / Aquantia 10G PHY 驱动。
 
 ### 刷机与使用注意事项
@@ -198,16 +206,30 @@ cat /sys/module/ath11k/parameters/nss_offload
 uci -q get network.globals.packet_steering
 uci -q get firewall.@defaults[0].flow_offloading
 
-# 4. 验证 Vantage 默认主题与官方签名 apk 源（后续仅定向升级 Vantage，避免全局 apk upgrade 破坏 NSS/占用闪存）
+# 4. 验证 Vantage 默认主题与官方签名 apk 源（公钥与 vantage.list 均已打入固件 ROM，避免全局 apk upgrade 破坏 NSS/占用闪存）
 uci -q get luci.main.mediaurlbase
 ls -l /etc/apk/keys/vantage-signing.pem
-cat /etc/apk/repositories.d/customfeeds.list
+cat /etc/apk/repositories.d/vantage.list
 # 在线升级 Vantage：
 # apk update && apk upgrade luci-theme-vantage luci-i18n-vantage-theme-zh-cn luci-app-vantage luci-i18n-vantage-zh-cn
 
-# 5. 检查内置精简 sing-box 路径与模块标签
+# 5. 检查内置精简 sing-box 与 Nimbus 签名 apk 源
 which sing-box && sing-box version
+uci -q get nimbus.core.active_bin
+ls -l /etc/apk/keys/nimbus-apk.pem
+cat /etc/apk/repositories.d/nimbus.list
+# 在线升级 Nimbus：
+# apk update && apk upgrade nimbus luci-app-nimbus luci-i18n-nimbus-zh-cn
 ```
+
+---
+
+## 如何新增外部 OpenWrt 插件 / 主题 Feed
+
+得益于 `common/feeds/*.env` + [scripts/manage-feeds.sh](scripts/manage-feeds.sh) 的数据驱动设计，接入新的外部 OpenWrt 插件/主题**无需修改 `build.yml`、`99-z0-common`、`collect-artifacts.sh` 或 `test-repo.sh`**，只需 2 步：
+
+1. **新建 Feed 声明文件**：在 `common/feeds/<name>.env` 定义 `FEED_TITLE`、`FEED_REPO`、`FEED_VERSION`（如 `latest` / `latest-beta` / 固定 Tag）与 `FEED_PACKAGES`；若该插件提供独立的签名 APK 源，一并填写 `FEED_APK_KEY_NAME` / `FEED_APK_KEY_URL` / `FEED_APK_KEY_SHA256` / `FEED_APK_REPO_URL`（纯源码编译型插件留空即可）；若上游 Makefile 需通过环境变量对齐包版本号，按需声明 `FEED_PKG_VERSION_VAR` 与 `FEED_PKG_RELEASE_VAR`。
+2. **在目标设备启用并自检**：在目标设备的 `seed.config` 与 `verify.sh` 中勾选对应包并添加 `# CONFIG_FEED_<name> is not set` 防止 `distfeeds.list` 404，最后运行 `./scripts/test-repo.sh` 校验。
 
 ---
 

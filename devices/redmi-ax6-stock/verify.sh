@@ -92,6 +92,8 @@ required_packages=(
   luci-app-cpufreq
   luci-i18n-cpufreq-zh-cn
   kmod-tcp-bbr
+  nftables-json
+  kmod-nft-fib
   kmod-nft-tproxy
   kmod-nft-socket
   kmod-nft-queue
@@ -123,6 +125,9 @@ required_packages=(
   kmod-wireguard
   luci-app-zerotier
   luci-i18n-zerotier-zh-cn
+  nimbus
+  luci-app-nimbus
+  luci-i18n-nimbus-zh-cn
   luci
   luci-ssl-openssl
   luci-theme-bootstrap
@@ -153,6 +158,7 @@ done
 forbidden_symbols=(
   CONFIG_FEED_video
   CONFIG_FEED_vantage
+  CONFIG_FEED_nimbus
   CONFIG_PACKAGE_default-settings-chn
   CONFIG_PACKAGE_default-settings
   CONFIG_TARGET_ROOTFS_INITRAMFS
@@ -165,6 +171,7 @@ forbidden_symbols=(
   CONFIG_PACKAGE_kmod-phy-aquantia
   CONFIG_PACKAGE_miniupnpd-iptables
   CONFIG_PACKAGE_iptables-zz-legacy
+  CONFIG_PACKAGE_nftables-nojson
   CONFIG_PACKAGE_luci-compat
   CONFIG_PACKAGE_luci-lua-runtime
   CONFIG_PACKAGE_ip-tiny

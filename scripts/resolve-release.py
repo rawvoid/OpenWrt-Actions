@@ -37,6 +37,10 @@ SEMVER_RE = re.compile(
     r"(?:-(?P<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
 )
+REV_ONLY_RE = re.compile(r"^r(?P<rev>[0-9]+)\Z")
+PRE_WITH_REV_RE = re.compile(
+    r"^(?P<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)-r(?P<rev>[0-9]+)\Z"
+)
 V_PREFIX_SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:[-.+].*)?\Z")
 NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
@@ -116,7 +120,9 @@ def strip_v_prefix(tag: str) -> str:
     return tag
 
 
-def parse_semver(tag: str) -> tuple[tuple[int, int, int], int, tuple[tuple[int, Any], ...], str | None] | None:
+def parse_semver(
+    tag: str,
+) -> tuple[tuple[int, int, int], int, tuple[tuple[int, Any], ...], int, str | None] | None:
     if "\n" in tag or "\r" in tag:
         return None
     match = SEMVER_RE.fullmatch(tag)
@@ -124,8 +130,19 @@ def parse_semver(tag: str) -> tuple[tuple[int, int, int], int, tuple[tuple[int, 
         return None
     core = (int(match.group("major")), int(match.group("minor")), int(match.group("patch")))
     pre = match.group("pre")
+    pkg_rev = 1
+    if pre is not None:
+        rev_only = REV_ONLY_RE.fullmatch(pre)
+        if rev_only:
+            pre = None
+            pkg_rev = int(rev_only.group("rev"))
+        else:
+            pre_with_rev = PRE_WITH_REV_RE.fullmatch(pre)
+            if pre_with_rev:
+                pre = pre_with_rev.group("pre")
+                pkg_rev = int(pre_with_rev.group("rev"))
     if pre is None:
-        return core, 1, (), None
+        return core, 1, (), pkg_rev, None
 
     parsed_ids: list[tuple[int, Any]] = []
     for part in pre.split("."):
@@ -134,7 +151,7 @@ def parse_semver(tag: str) -> tuple[tuple[int, int, int], int, tuple[tuple[int, 
             parsed_ids.append((0, int(part)))
         else:
             parsed_ids.append((1, part))
-    return core, 0, tuple(parsed_ids), pre
+    return core, 0, tuple(parsed_ids), pkg_rev, pre
 
 
 def matches_channel(channel: str, is_prerelease: bool, pre_str: str | None) -> bool:
@@ -282,12 +299,12 @@ def select_from_releases(
         parsed = parse_semver(tag)
         if parsed is None:
             continue
-        core, is_stable_rank, pre_ids, pre_str = parsed
+        core, is_stable_rank, pre_ids, pkg_rev, pre_str = parsed
         is_prerelease = bool(rel.get("prerelease", False))
         if not matches_channel(channel, is_prerelease, pre_str):
             continue
         published_at = str(rel.get("published_at") or rel.get("created_at") or "")
-        sort_key = (core, is_stable_rank, pre_ids, published_at, tag)
+        sort_key = (core, is_stable_rank, pre_ids, pkg_rev, published_at, tag)
         candidates.append((sort_key, tag, strip_v_prefix(tag), rel))
 
     if not candidates:

@@ -27,8 +27,12 @@ RESOLVER_SCRIPT="${SCRIPT_DIR}/resolve-release.py"
 RELEASE_LIBC="musl"
 COMPAT_TAGS="badlinkname,tfogo_checklinkname0"
 WORK_DIR=""
+STAGED_DEST=""
 
 cleanup() {
+  if [ -n "$STAGED_DEST" ] && [ -e "$STAGED_DEST" ]; then
+    rm -f "$STAGED_DEST"
+  fi
   if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
   fi
@@ -445,9 +449,14 @@ cmd_install() {
   mkdir -p "$rootfs_dir"
   rootfs_dir="$(cd "$rootfs_dir" && pwd)"
   local dest_bin="${rootfs_dir}/${RESOLVED_INSTALL_PATH#/}"
-  mkdir -p "$(dirname "$dest_bin")"
-  cp -f "$staged_bin" "$dest_bin"
-  chmod 0755 "$dest_bin"
+  local dest_dir
+  dest_dir="$(dirname "$dest_bin")"
+  mkdir -p "$dest_dir"
+  STAGED_DEST="$(mktemp "${dest_dir}/.sing-box.tmp.XXXXXX")"
+  cp -f "$staged_bin" "$STAGED_DEST"
+  chmod 0755 "$STAGED_DEST"
+  mv -f "$STAGED_DEST" "$dest_bin"
+  STAGED_DEST=""
 
   local size_bytes size_mib
   size_bytes="$(wc -c < "$dest_bin" | tr -d ' ')"

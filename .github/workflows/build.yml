@@ -27,8 +27,8 @@ on:
         type: string
         required: false
         default: ""
-      vantage_version:
-        description: Override Vantage feed version/channel (e.g. latest, v1.4.1); leave empty to use common/vantage.env
+      feed_versions:
+        description: Override external feed versions (comma-separated feed=spec, e.g. vantage=v1.4.1,nimbus=main); leave empty for defaults in common/feeds/
         type: string
         required: false
         default: ""
@@ -78,7 +78,7 @@ jobs:
           INPUT_REF_OVERRIDE: ${{ inputs.ref_override }}
           INPUT_LAN_IP: ${{ inputs.lan_ip }}
           INPUT_SINGBOX_VERSION: ${{ inputs.singbox_version }}
-          INPUT_VANTAGE_VERSION: ${{ inputs.vantage_version }}
+          INPUT_FEED_VERSIONS: ${{ inputs.feed_versions }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           env_file="devices/${INPUT_DEVICE}/device.env"
@@ -130,10 +130,12 @@ jobs:
           echo "=== Resolved sing-box ==="
           printf '%s\n' "$singbox_env"
 
-          vantage_env="$(VANTAGE_VERSION_OVERRIDE="$INPUT_VANTAGE_VERSION" ./scripts/resolve-vantage.sh resolve "$seed_file")"
-          printf '%s\n' "$vantage_env" >> "$GITHUB_ENV"
-          echo "=== Resolved Vantage ==="
-          printf '%s\n' "$vantage_env"
+          feeds_state_file="${RUNNER_TEMP}/feeds.state"
+          echo "FEEDS_STATE_FILE=${feeds_state_file}" >> "$GITHUB_ENV"
+          FEED_VERSIONS="$INPUT_FEED_VERSIONS" ./scripts/manage-feeds.sh resolve \
+            "$seed_file" \
+            "$feeds_state_file" \
+            "$GITHUB_ENV"
 
       - name: Free disk space (>= 30 GiB)
         run: |
@@ -191,28 +193,10 @@ jobs:
 
       - name: Update and install feeds
         run: |
-          if [ "${VANTAGE_ENABLED:-false}" = "true" ]; then
-            if [ -s openwrt/feeds.conf.default ] && [ -n "$(tail -c 1 openwrt/feeds.conf.default)" ]; then
-              printf '\n' >> openwrt/feeds.conf.default
-            fi
-            printf 'src-git vantage %s;%s\n' "${VANTAGE_REPO}" "${VANTAGE_REF}" >> openwrt/feeds.conf.default
-            echo "Injected Vantage feed: src-git vantage ${VANTAGE_REPO};${VANTAGE_REF}"
-          fi
-          cd openwrt
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
-          if [ -d feeds/vantage/.git ]; then
-            vantage_ref="$(git -C feeds/vantage describe --tags --exact-match 2>/dev/null || true)"
-            vantage_commit="$(git -C feeds/vantage rev-parse --short HEAD)"
-            if [ -n "$vantage_ref" ]; then
-              echo "VANTAGE_REF=${vantage_ref}" >> "$GITHUB_ENV"
-            fi
-            echo "VANTAGE_COMMIT=${vantage_commit}" >> "$GITHUB_ENV"
-            echo "Checked out Vantage feed @ ${vantage_ref:-${VANTAGE_REF:-HEAD}} (${vantage_commit})"
-          elif [ "${VANTAGE_ENABLED:-false}" = "true" ]; then
-            echo "ERROR: Expected feeds/vantage/.git after feeds update, but directory is missing" >&2
-            exit 1
-          fi
+          ./scripts/manage-feeds.sh inject openwrt "${FEEDS_STATE_FILE}"
+          (cd openwrt && ./scripts/feeds update -a)
+          ./scripts/manage-feeds.sh record openwrt "${FEEDS_STATE_FILE}" "$GITHUB_ENV"
+          (cd openwrt && ./scripts/feeds install -a)
 
       - name: Cache dl/ sources
         if: ${{ inputs.use_cache }}
@@ -280,15 +264,10 @@ jobs:
             echo "No verify.sh found for ${DEVICE_NAME}; skipping verification."
           fi
 
-      - name: Install Vantage APK signing key
+      - name: Install custom feed APK repositories and signing keys
         if: ${{ env.PKG_MANAGER == 'apk' }}
         run: |
-          if grep -qxF 'CONFIG_PACKAGE_luci-theme-vantage=y' openwrt/.config || \
-             grep -qxF 'CONFIG_PACKAGE_luci-app-vantage=y' openwrt/.config; then
-            ./scripts/fetch-vantage-key.sh install openwrt/files/etc/apk/keys/vantage-signing.pem
-          else
-            echo "Vantage packages not selected; skipping APK signing key installation."
-          fi
+          ./scripts/manage-feeds.sh install-apk openwrt "${FEEDS_STATE_FILE}"
 
       - name: Setup Go for custom sing-box
         if: ${{ env.SINGBOX_ENABLED == 'true' && env.SINGBOX_MODE == 'source' }}

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Collect built firmware artifacts, compute SHA256 checksums, and generate release notes.
-# Usage: ./scripts/collect-artifacts.sh <device.env> [openwrt_dir] [output_dir] [verify_log]
+# Usage: ./scripts/collect-artifacts.sh <device.env> [openwrt_dir] [output_dir] [verify_log] [feeds_state_file]
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 if [ "$#" -lt 1 ]; then
-  echo "Usage: $0 <device.env> [openwrt_dir] [output_dir] [verify_log]" >&2
+  echo "Usage: $0 <device.env> [openwrt_dir] [output_dir] [verify_log] [feeds_state_file]" >&2
   exit 1
 fi
 
@@ -13,6 +15,7 @@ DEVICE_ENV="$1"
 OPENWRT_DIR="${2:-openwrt}"
 OUTPUT_DIR="${3:-output}"
 VERIFY_LOG="${4:-}"
+FEEDS_STATE="${5:-${FEEDS_STATE_FILE:-}}"
 
 if [ ! -f "$DEVICE_ENV" ]; then
   echo "ERROR: device.env not found: $DEVICE_ENV" >&2
@@ -91,10 +94,9 @@ if [ -f "${OPENWRT_DIR}/.config" ]; then
   fi
 fi
 
-vantage_ref="${VANTAGE_REF:-}"
-vantage_commit="${VANTAGE_COMMIT:-}"
-if [ -z "$vantage_commit" ] && [ -d "${OPENWRT_DIR}/feeds/vantage/.git" ]; then
-  vantage_commit="$(git -C "${OPENWRT_DIR}/feeds/vantage" rev-parse --short HEAD 2>/dev/null || true)"
+feeds_summary=""
+if [ -n "$FEEDS_STATE" ] && [ -s "$FEEDS_STATE" ]; then
+  feeds_summary="$("${SCRIPT_DIR}/manage-feeds.sh" summary "$FEEDS_STATE")"
 fi
 
 singbox_enabled="${SINGBOX_ENABLED:-false}"
@@ -121,10 +123,8 @@ release_body="${OUTPUT_DIR}/release-body.md"
 - **Default LAN IP**: \`${effective_lan_ip}\`
 - **Target Optimization**: \`${target_opt}\`
 EOF
-  if [ -n "$vantage_ref" ] && [ -n "$vantage_commit" ]; then
-    printf -- "- **Vantage Feed**: \`%s\` (\`%s\`)\n" "$vantage_ref" "$vantage_commit"
-  elif [ -n "${vantage_ref}${vantage_commit}" ]; then
-    printf -- "- **Vantage Feed**: \`%s\`\n" "${vantage_ref:-$vantage_commit}"
+  if [ -n "$feeds_summary" ]; then
+    printf '%s\n' "$feeds_summary"
   fi
   if [ "$singbox_enabled" = "true" ] && [ -n "$singbox_version" ]; then
     singbox_meta="\`${singbox_version}\`"

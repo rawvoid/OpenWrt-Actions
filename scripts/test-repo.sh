@@ -35,14 +35,24 @@ require_tool shellcheck
 require_tool python3
 require_tool curl
 
-# 1. Check LF line endings across all repository files
+# 1. Check LF line endings across all repository files (respecting .gitignore when inside a git repo)
 log_section "Checking LF line endings"
 crlf_files="$(python3 - <<'PY'
-import pathlib
+import pathlib, subprocess
+
+files = []
+if pathlib.Path(".git").exists():
+    out = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        stderr=subprocess.DEVNULL,
+    )
+    files = [pathlib.Path(p.decode("utf-8")) for p in out.split(b"\0") if p]
+else:
+    files = [p for p in pathlib.Path(".").rglob("*") if ".git" not in p.parts]
 
 bad = []
-for p in sorted(pathlib.Path(".").rglob("*")):
-    if not p.is_file() or ".git" in p.parts:
+for p in sorted(set(files)):
+    if not p.is_file():
         continue
     data = p.read_bytes()
     if b"\r" in data:
@@ -228,16 +238,13 @@ for dev_dir in devices/*; do
   else
     fail "Invalid or incomplete device.env in ${dev_dir}"
   fi
-
-  if [ -f "${dev_dir}/seed.config" ] && \
-     grep -Eq '^CONFIG_PACKAGE_luci-(theme|app)-vantage=y$' "${dev_dir}/seed.config"; then
-    if ./scripts/resolve-vantage.sh validate >/dev/null 2>&1; then
-      pass "Valid Vantage feed policy configured in common/vantage.env for ${dev_name}"
-    else
-      fail "Missing or invalid Vantage feed policy in common/vantage.env for ${dev_name}"
-    fi
-  fi
 done
+
+if ./scripts/manage-feeds.sh validate >/dev/null 2>&1; then
+  pass "All external feed definitions in common/feeds/*.env are valid and conflict-free"
+else
+  fail "Invalid or conflicting external feed definition in common/feeds/*.env"
+fi
 
 # 7. Syntax check and ShellCheck for target (POSIX sh) and host (bash) scripts
 log_section "Running shell syntax checks and ShellCheck"
@@ -327,9 +334,21 @@ run_negative_fixture "missing luci-theme-vantage" "${tmp_dir}/missing_vantage_th
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_app.config"
 run_negative_fixture "missing luci-app-vantage" "${tmp_dir}/missing_vantage_app.config"
 
+for req_sym in \
+  "CONFIG_PACKAGE_nimbus=y" \
+  "CONFIG_PACKAGE_luci-app-nimbus=y" \
+  "CONFIG_PACKAGE_luci-i18n-nimbus-zh-cn=y" \
+  "CONFIG_PACKAGE_nftables-json=y" \
+  "CONFIG_PACKAGE_kmod-nft-fib=y"; do
+  missing_file="${tmp_dir}/missing_${req_sym//=/_}.config"
+  grep -vxF "$req_sym" "${tmp_dir}/pass.config" > "$missing_file"
+  run_negative_fixture "missing ${req_sym}" "$missing_file"
+done
+
 for bad_sym in \
   "CONFIG_FEED_video=y" \
   "CONFIG_FEED_vantage=y" \
+  "CONFIG_FEED_nimbus=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_kmod-mac80211=y" \
@@ -341,6 +360,7 @@ for bad_sym in \
   "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_miniupnpd-iptables=y" \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
+  "CONFIG_PACKAGE_nftables-nojson=y" \
   "CONFIG_TARGET_ROOTFS_EXT4FS=y" \
   "CONFIG_TARGET_ROOTFS_TARGZ=y" \
   "CONFIG_PACKAGE_automount=y" \
@@ -390,9 +410,21 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-theme-v
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_app.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_missing_vantage_app.config"
 
+for req_sym in \
+  "CONFIG_PACKAGE_nimbus=y" \
+  "CONFIG_PACKAGE_luci-app-nimbus=y" \
+  "CONFIG_PACKAGE_luci-i18n-nimbus-zh-cn=y" \
+  "CONFIG_PACKAGE_nftables-json=y" \
+  "CONFIG_PACKAGE_kmod-nft-fib=y"; do
+  missing_file="${tmp_dir}/ax6_missing_${req_sym//=/_}.config"
+  grep -vxF "$req_sym" "${tmp_dir}/ax6_pass.config" > "$missing_file"
+  run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing ${req_sym}" "$missing_file"
+done
+
 for bad_sym in \
   "CONFIG_FEED_video=y" \
   "CONFIG_FEED_vantage=y" \
+  "CONFIG_FEED_nimbus=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
@@ -401,6 +433,7 @@ for bad_sym in \
   "CONFIG_PACKAGE_luci-lua-runtime=y" \
   "CONFIG_PACKAGE_miniupnpd-iptables=y" \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
+  "CONFIG_PACKAGE_nftables-nojson=y" \
   "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_automount=y" \
   "CONFIG_PACKAGE_block-mount=y" \
@@ -440,6 +473,17 @@ run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-the
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_app.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_nss_missing_vantage_app.config"
 
+for req_sym in \
+  "CONFIG_PACKAGE_nimbus=y" \
+  "CONFIG_PACKAGE_luci-app-nimbus=y" \
+  "CONFIG_PACKAGE_luci-i18n-nimbus-zh-cn=y" \
+  "CONFIG_PACKAGE_nftables-json=y" \
+  "CONFIG_PACKAGE_kmod-nft-fib=y"; do
+  missing_file="${tmp_dir}/ax6_nss_missing_${req_sym//=/_}.config"
+  grep -vxF "$req_sym" "${tmp_dir}/ax6_nss_pass.config" > "$missing_file"
+  run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing ${req_sym}" "$missing_file"
+done
+
 for bad_sym in \
   "CONFIG_TARGET_qualcommax_ipq807x_DEVICE_redmi_ax6=y" \
   "CONFIG_TARGET_ROOTFS_INITRAMFS=y" \
@@ -449,6 +493,7 @@ for bad_sym in \
   "CONFIG_FEED_sqm_scripts_nss=y" \
   "CONFIG_FEED_video=y" \
   "CONFIG_FEED_vantage=y" \
+  "CONFIG_FEED_nimbus=y" \
   "CONFIG_PACKAGE_default-settings-chn=y" \
   "CONFIG_PACKAGE_default-settings=y" \
   "CONFIG_PACKAGE_automount=y" \
@@ -460,6 +505,7 @@ for bad_sym in \
   "CONFIG_PACKAGE_kmod-phy-aquantia=y" \
   "CONFIG_PACKAGE_miniupnpd-iptables=y" \
   "CONFIG_PACKAGE_iptables-zz-legacy=y" \
+  "CONFIG_PACKAGE_nftables-nojson=y" \
   "CONFIG_PACKAGE_ip-tiny=y" \
   "CONFIG_PACKAGE_luci-compat=y" \
   "CONFIG_PACKAGE_luci-lua-runtime=y" \
@@ -483,10 +529,16 @@ printf 'dummy-rootfs-only\n' > "${mock_bin}/immortalwrt-25.12.2-x86-64-generic-s
 printf 'CONFIG_TARGET_OPTIMIZATION="-Os -pipe"\n' > "${mock_owrt}/.config"
 printf 'All checks passed\n' > "${tmp_dir}/verify.log"
 
+mock_feeds_state="${tmp_dir}/mock_feeds.state"
+cat > "$mock_feeds_state" <<'EOF'
+vantage|Vantage|https://github.com/anothaDev/luci-theme-vantage.git|latest|v0.0.1|10ce03d|||||||||luci-theme-vantage luci-app-vantage
+nimbus|Nimbus|https://github.com/rawvoid/luci-app-nimbus.git|latest-beta|v0.1.0-beta.10|d3b0925|NIMBUS_PKG_VERSION|NIMBUS_PKG_RELEASE|0.1.0_beta10|1|||||nimbus luci-app-nimbus
+EOF
+
 # shellcheck disable=SC2016
 if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   EFFECTIVE_LAN_IP="10.11.1.1" \
-  VANTAGE_REF="v0.0.1" VANTAGE_COMMIT="10ce03d" \
+  FEEDS_STATE_FILE="$mock_feeds_state" \
   SINGBOX_ENABLED="true" SINGBOX_MODE="release" \
   SINGBOX_VERSION="1.15.0-beta.1" SINGBOX_INSTALL_PATH="/usr/sbin/sing-box" \
   SINGBOX_BINARY_SIZE="31.20 MiB" \
@@ -502,8 +554,9 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="abc1234" \
   grep -qF '**Target Optimization**: `-Os -pipe`' "${mock_out}/release-body.md" && \
   grep -qF '**Default LAN IP**: `10.11.1.1`' "${mock_out}/release-body.md" && \
   grep -qF '**Vantage Feed**: `v0.0.1` (`10ce03d`)' "${mock_out}/release-body.md" && \
+  grep -qF '**Nimbus Feed**: `v0.1.0-beta.10` (`d3b0925`), pkg: `0.1.0_beta10-r1`' "${mock_out}/release-body.md" && \
   grep -qF '**sing-box**: `1.15.0-beta.1`, mode: `release`, path: `/usr/sbin/sing-box`, ELF: `31.20 MiB`, asset: `sing-box-1.15.0-beta.1-linux-amd64-musl.tar.gz`' "${mock_out}/release-body.md"; then
-  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, Vantage version, and sing-box release metadata"
+  pass "collect-artifacts.sh collects dual Legacy+UEFI firmware, checksums, external feed summary, and sing-box release metadata"
 else
   fail "collect-artifacts.sh synthetic run failed"
 fi
@@ -511,15 +564,20 @@ fi
 mock_ax6_owrt="${tmp_dir}/mock_openwrt_ax6"
 mock_ax6_bin="${mock_ax6_owrt}/bin/targets/qualcommax/ipq807x"
 mock_ax6_out="${tmp_dir}/mock_out_ax6"
+mock_ax6_feeds_state="${tmp_dir}/mock_ax6_feeds.state"
 mkdir -p "$mock_ax6_bin" "${mock_ax6_owrt}/scripts"
 printf 'dummy-factory-ubi\n' > "${mock_ax6_bin}/libwrt-25.12.2-qualcommax-ipq807x-redmi_ax6-stock-squashfs-factory.ubi"
 printf 'dummy-sysupgrade-bin\n' > "${mock_ax6_bin}/libwrt-25.12.2-qualcommax-ipq807x-redmi_ax6-stock-squashfs-sysupgrade.bin"
 printf 'dummy-initramfs\n' > "${mock_ax6_bin}/libwrt-25.12.2-qualcommax-ipq807x-redmi_ax6-stock-initramfs-uImage.itb"
 printf 'CONFIG_TARGET_OPTIMIZATION="-Os -pipe -mcpu=cortex-a53+crc+crypto"\n' > "${mock_ax6_owrt}/.config"
+cat > "$mock_ax6_feeds_state" <<'EOF'
+nimbus|Nimbus|https://github.com/rawvoid/luci-app-nimbus.git|main|main|4498394|NIMBUS_PKG_VERSION|NIMBUS_PKG_RELEASE|||||||nimbus luci-app-nimbus
+EOF
 
 # shellcheck disable=SC2016
 if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="def5678" \
   EFFECTIVE_LAN_IP="192.168.10.1" \
+  FEEDS_STATE_FILE="$mock_ax6_feeds_state" \
   SINGBOX_ENABLED="true" SINGBOX_MODE="source" \
   SINGBOX_VERSION="1.15.0-beta.1" SINGBOX_COMMIT="deadbee" \
   SINGBOX_INSTALL_PATH="/usr/sbin/sing-box" SINGBOX_BINARY_SIZE="19.50 MiB" \
@@ -532,8 +590,9 @@ if EFFECTIVE_REF="v25.12.2" UPSTREAM_COMMIT="def5678" \
   grep -q 'redmi_ax6-stock-squashfs-sysupgrade.bin' "${mock_ax6_out}/release-body.md" && \
   grep -q 'mcpu=cortex-a53+crc+crypto' "${mock_ax6_out}/release-body.md" && \
   grep -qF '**Default LAN IP**: `192.168.10.1`' "${mock_ax6_out}/release-body.md" && \
+  grep -qF '**Nimbus Feed**: `main` (`4498394`)' "${mock_ax6_out}/release-body.md" && \
   grep -qF '**sing-box**: `1.15.0-beta.1` (`deadbee`), mode: `source`, path: `/usr/sbin/sing-box`, ELF: `19.50 MiB`, tags: `with_utls,with_quic,badlinkname,tfogo_checklinkname0`' "${mock_ax6_out}/release-body.md"; then
-  pass "collect-artifacts.sh collects Redmi AX6 factory.ubi + sysupgrade.bin and sing-box source metadata"
+  pass "collect-artifacts.sh collects Redmi AX6 factory.ubi + sysupgrade.bin, Nimbus branch, and sing-box source metadata"
 else
   fail "collect-artifacts.sh synthetic Redmi AX6 run failed"
 fi
@@ -620,9 +679,9 @@ else
   pass "configure-lan-ip.sh fails clearly when config_generate lacks LAN IP pattern"
 fi
 
-# 11. Unit-test scripts/fetch-vantage-key.sh (PEM validation, SHA-256 pinning & offline install)
-log_section "Unit-testing scripts/fetch-vantage-key.sh"
-mock_pub_key="${tmp_dir}/mock-vantage-signing.pem"
+# 11. Unit-test scripts/fetch-apk-key.sh (PEM validation, SHA-256 pinning & atomic offline install)
+log_section "Unit-testing scripts/fetch-apk-key.sh"
+mock_pub_key="${tmp_dir}/mock-signing-key.pem"
 cat > "$mock_pub_key" <<'EOF'
 -----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -632,52 +691,62 @@ EOF
 mock_pub_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_pub_key")"
 bad_sha="0000000000000000000000000000000000000000000000000000000000000000"
 
-if ./scripts/fetch-vantage-key.sh verify "$mock_pub_key" "$mock_pub_sha" >/dev/null 2>&1; then
-  pass "fetch-vantage-key.sh verifies valid PEM public key with matching SHA-256"
+if ./scripts/fetch-apk-key.sh verify "$mock_pub_key" "$mock_pub_sha" >/dev/null 2>&1; then
+  pass "fetch-apk-key.sh verifies valid PEM public key with matching SHA-256"
 else
-  fail "fetch-vantage-key.sh rejected valid PEM public key"
+  fail "fetch-apk-key.sh rejected valid PEM public key"
 fi
 
-if ./scripts/fetch-vantage-key.sh verify "$mock_pub_key" "$bad_sha" >/dev/null 2>&1; then
-  fail "fetch-vantage-key.sh failed to reject mismatched SHA-256"
+if ./scripts/fetch-apk-key.sh verify "$mock_pub_key" "$bad_sha" >/dev/null 2>&1; then
+  fail "fetch-apk-key.sh failed to reject mismatched SHA-256"
 else
-  pass "fetch-vantage-key.sh rejects mismatched SHA-256"
+  pass "fetch-apk-key.sh rejects mismatched SHA-256"
+fi
+
+if ./scripts/fetch-apk-key.sh verify "$mock_pub_key" >/dev/null 2>&1 || \
+   ./scripts/fetch-apk-key.sh install "${tmp_dir}/missing-args.pem" >/dev/null 2>&1 || \
+   ./scripts/fetch-apk-key.sh install "${tmp_dir}/http-url.pem" "http://example.com/key.pem" "$mock_pub_sha" >/dev/null 2>&1 || \
+   ./scripts/fetch-apk-key.sh install "${tmp_dir}/" "file://${mock_pub_key}" "$mock_pub_sha" >/dev/null 2>&1 || \
+   ./scripts/fetch-apk-key.sh install "${tmp_dir}" "file://${mock_pub_key}" "$mock_pub_sha" >/dev/null 2>&1; then
+  fail "fetch-apk-key.sh should require explicit URL/SHA-256 and reject insecure http:// or directory destinations"
+else
+  pass "fetch-apk-key.sh enforces explicit URL/SHA-256 arguments and rejects http:// and directory destinations"
 fi
 
 mock_non_pem="${tmp_dir}/not-a-key.txt"
 printf 'plain text not a pem key\n' > "$mock_non_pem"
 mock_non_pem_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_non_pem")"
-if ./scripts/fetch-vantage-key.sh verify "$mock_non_pem" "$mock_non_pem_sha" >/dev/null 2>&1; then
-  fail "fetch-vantage-key.sh failed to reject non-PEM content"
+if ./scripts/fetch-apk-key.sh verify "$mock_non_pem" "$mock_non_pem_sha" >/dev/null 2>&1; then
+  fail "fetch-apk-key.sh failed to reject non-PEM content"
 else
-  pass "fetch-vantage-key.sh rejects non-PEM content"
+  pass "fetch-apk-key.sh rejects non-PEM content"
 fi
 
 mock_priv_key="${tmp_dir}/fake-private.pem"
 printf -- '-----BEGIN %s-----\nfake\n-----END %s-----\n' "PRIVATE KEY" "PRIVATE KEY" > "$mock_priv_key"
 mock_priv_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$mock_priv_key")"
-if ./scripts/fetch-vantage-key.sh verify "$mock_priv_key" "$mock_priv_sha" >/dev/null 2>&1; then
-  fail "fetch-vantage-key.sh failed to reject private key material"
+if ./scripts/fetch-apk-key.sh verify "$mock_priv_key" "$mock_priv_sha" >/dev/null 2>&1; then
+  fail "fetch-apk-key.sh failed to reject private key material"
 else
-  pass "fetch-vantage-key.sh rejects private key material"
+  pass "fetch-apk-key.sh rejects private key material"
 fi
 
-mock_installed_key="${tmp_dir}/rootfs/etc/apk/keys/vantage-signing.pem"
-if ./scripts/fetch-vantage-key.sh install "$mock_installed_key" "file://${mock_pub_key}" "$mock_pub_sha" >/dev/null && \
+mock_installed_key="${tmp_dir}/rootfs/etc/apk/keys/nimbus-apk.pem"
+if ./scripts/fetch-apk-key.sh install "$mock_installed_key" "file://${mock_pub_key}" "$mock_pub_sha" >/dev/null && \
   [ -f "$mock_installed_key" ] && \
   cmp -s "$mock_pub_key" "$mock_installed_key" && \
   python3 -c 'import os, sys; sys.exit(0 if (os.stat(sys.argv[1]).st_mode & 0o777) == 0o644 else 1)' "$mock_installed_key"; then
-  pass "fetch-vantage-key.sh installs verified key with 0644 permissions"
+  pass "fetch-apk-key.sh installs verified key with 0644 permissions"
 else
-  fail "fetch-vantage-key.sh failed offline install test"
+  fail "fetch-apk-key.sh failed offline install test"
 fi
 
 mock_rejected_dest="${tmp_dir}/rootfs/etc/apk/keys/should-not-exist.pem"
-if ./scripts/fetch-vantage-key.sh install "$mock_rejected_dest" "file://${mock_pub_key}" "$bad_sha" >/dev/null 2>&1 || \
+if ./scripts/fetch-apk-key.sh install "$mock_rejected_dest" "file://${mock_pub_key}" "$bad_sha" >/dev/null 2>&1 || \
   [ -e "$mock_rejected_dest" ]; then
-  fail "fetch-vantage-key.sh should fail and leave no file when SHA-256 mismatches"
+  fail "fetch-apk-key.sh should fail and leave no file when SHA-256 mismatches"
 else
-  pass "fetch-vantage-key.sh leaves no destination file on SHA-256 mismatch"
+  pass "fetch-apk-key.sh leaves no destination file on SHA-256 mismatch"
 fi
 
 # 12. Unit-test scripts/install-sing-box.sh (resolve, release offline install, source tags & validation)
@@ -982,8 +1051,8 @@ slash in release version|SINGBOX_ENABLED="true"\nSINGBOX_MODE="release"\nSINGBOX
 non-github repo|SINGBOX_ENABLED="true"\nSINGBOX_MODE="source"\nSINGBOX_GOARCH="arm64"\nSINGBOX_REPO="https://example.com/foo/bar.git"
 EOF
 
-# 13. Unit-test scripts/resolve-release.py and scripts/resolve-vantage.sh (channels, SemVer graduation & fail-fast)
-log_section "Unit-testing scripts/resolve-release.py and scripts/resolve-vantage.sh"
+# 13. Unit-test scripts/resolve-release.py and scripts/manage-feeds.sh (channels, -rN revisions, data-driven lifecycle & fail-fast)
+log_section "Unit-testing scripts/resolve-release.py and scripts/manage-feeds.sh"
 
 mock_grad_releases="${tmp_dir}/mock-grad-releases.json"
 cat > "$mock_grad_releases" <<'EOF'
@@ -1010,67 +1079,334 @@ for spec_case in \
   fi
 done
 
-mock_vantage_releases="${tmp_dir}/mock-vantage-releases.json"
-cat > "$mock_vantage_releases" <<'EOF'
+# OpenWrt -rN revision tag precedence regression tests (stable revisions + prerelease revisions)
+mock_rev_stable="${tmp_dir}/mock-rev-stable.json"
+cat > "$mock_rev_stable" <<'EOF'
 [
-  {"tag_name": "v1.4.2-rc.1", "draft": false, "prerelease": true, "published_at": "2026-12-20T12:00:00Z", "assets": []},
-  {"tag_name": "v1.4.1", "draft": false, "prerelease": false, "published_at": "2026-12-20T10:34:07Z", "assets": []},
-  {"tag_name": "v1.4.0", "draft": false, "prerelease": false, "published_at": "2026-12-18T22:16:23Z", "assets": []},
-  {"tag_name": "1.3.10-test.1", "draft": false, "prerelease": true, "published_at": "2026-12-18T08:26:48Z", "assets": []},
-  {"tag_name": "v1.3.9", "draft": false, "prerelease": false, "published_at": "2026-12-17T11:54:45Z", "assets": []}
+  {"tag_name": "v0.1.0-r3", "draft": false, "prerelease": true, "published_at": "2026-12-23T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-r2", "draft": false, "prerelease": false, "published_at": "2026-12-22T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0", "draft": false, "prerelease": false, "published_at": "2026-12-21T00:00:00Z", "assets": []}
 ]
 EOF
 
-vantage_out="$(VANTAGE_VERSION_OVERRIDE="latest" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
-if grep -qxF 'VANTAGE_ENABLED=true' <<< "$vantage_out" && \
-  grep -qxF 'VANTAGE_VERSION_SPEC=latest' <<< "$vantage_out" && \
-  grep -qxF 'VANTAGE_REF=v1.4.1' <<< "$vantage_out"; then
-  pass "resolve-vantage.sh resolves latest stable v1.4.1 and skips prerelease/test tags"
-else
-  fail "resolve-vantage.sh latest resolve unexpected: ${vantage_out}"
-fi
-
-vantage_no_seed="$(VANTAGE_VERSION_OVERRIDE="latest" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve)"
-if grep -qxF 'VANTAGE_ENABLED=true' <<< "$vantage_no_seed" && \
-  grep -qxF 'VANTAGE_REF=v1.4.1' <<< "$vantage_no_seed"; then
-  pass "resolve-vantage.sh resolves cleanly when seed_config argument is omitted"
-else
-  fail "resolve-vantage.sh resolve without seed_config unexpected: ${vantage_no_seed}"
-fi
-
-vantage_beta="$(VANTAGE_VERSION_OVERRIDE="latest-beta" VANTAGE_RELEASES_FILE="$mock_vantage_releases" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
-if grep -qxF 'VANTAGE_REF=v1.4.2-rc.1' <<< "$vantage_beta"; then
-  pass "resolve-vantage.sh supports latest-beta override"
-else
-  fail "resolve-vantage.sh latest-beta override unexpected: ${vantage_beta}"
-fi
-
-vantage_pin="$(VANTAGE_VERSION_OVERRIDE="1.3.10-test.1" ./scripts/resolve-vantage.sh resolve devices/n3160-i210/seed.config)"
-if grep -qxF 'VANTAGE_REF=1.3.10-test.1' <<< "$vantage_pin"; then
-  pass "resolve-vantage.sh preserves exact non-v pinned tag offline"
-else
-  fail "resolve-vantage.sh pinned tag unexpected: ${vantage_pin}"
-fi
-
-mock_no_vantage_seed="${tmp_dir}/no-vantage.seed.config"
-printf 'CONFIG_TARGET_x86_64=y\n' > "$mock_no_vantage_seed"
-vantage_disabled="$(./scripts/resolve-vantage.sh resolve "$mock_no_vantage_seed")"
-if grep -qxF 'VANTAGE_ENABLED=false' <<< "$vantage_disabled" && \
-  grep -qxF 'VANTAGE_REF=' <<< "$vantage_disabled"; then
-  pass "resolve-vantage.sh disables cleanly without API call when seed.config omits Vantage"
-else
-  fail "resolve-vantage.sh disabled seed test unexpected: ${vantage_disabled}"
-fi
-
-for bad_vantage_spec in "latest-bata" "-foo" "." "foo//bar" "../bad" "v1.4.1."; do
-  rc=0
-  ./scripts/resolve-vantage.sh validate "$bad_vantage_spec" >/dev/null 2>&1 || rc=$?
-  if [ "$rc" -eq 1 ]; then
-    pass "resolve-vantage.sh rejects invalid spec with business error (exit 1): '${bad_vantage_spec}'"
+for spec_case in \
+  "latest|v0.1.0-r2" \
+  "latest-beta|v0.1.0-r2" \
+  "latest-prerelease|v0.1.0-r3"; do
+  spec_name="${spec_case%%|*}"
+  expected_tag="${spec_case##*|}"
+  actual_tag="$(./scripts/resolve-release.py --repo rawvoid/luci-app-nimbus --spec "$spec_name" --releases-file "$mock_rev_stable" --format tag)"
+  if [ "$actual_tag" = "$expected_tag" ]; then
+    pass "resolve-release.py handles stable -rN revision tags cleanly for '${spec_name}' -> ${expected_tag}"
   else
-    fail "resolve-vantage.sh expected exit 1 for invalid spec '${bad_vantage_spec}', got rc=${rc}"
+    fail "resolve-release.py stable -rN '${spec_name}' expected ${expected_tag}, got '${actual_tag}'"
   fi
 done
+
+mock_rev_beta="${tmp_dir}/mock-rev-beta.json"
+cat > "$mock_rev_beta" <<'EOF'
+[
+  {"tag_name": "v0.2.0-alpha.1-r2", "draft": false, "prerelease": true, "published_at": "2026-12-23T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.10", "draft": false, "prerelease": true, "published_at": "2026-12-20T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.2-r2", "draft": false, "prerelease": true, "published_at": "2026-12-21T00:00:00Z", "assets": []}
+]
+EOF
+
+actual_beta_rev="$(./scripts/resolve-release.py --repo rawvoid/luci-app-nimbus --spec latest-beta --releases-file "$mock_rev_beta" --format tag)"
+if [ "$actual_beta_rev" = "v0.1.0-beta.10" ]; then
+  pass "resolve-release.py prevents beta.2-r2 from downgrading newer beta.10 and excludes alpha.1-r2"
+else
+  fail "resolve-release.py beta -rN precedence failed: expected v0.1.0-beta.10, got '${actual_beta_rev}'"
+fi
+
+mock_rev_beta_same="${tmp_dir}/mock-rev-beta-same.json"
+cat > "$mock_rev_beta_same" <<'EOF'
+[
+  {"tag_name": "v0.1.0-beta.10-r2", "draft": false, "prerelease": true, "published_at": "2026-12-22T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.10", "draft": false, "prerelease": true, "published_at": "2026-12-20T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.2-r9", "draft": false, "prerelease": true, "published_at": "2026-12-21T00:00:00Z", "assets": []}
+]
+EOF
+
+actual_beta_same="$(./scripts/resolve-release.py --repo rawvoid/luci-app-nimbus --spec latest-beta --releases-file "$mock_rev_beta_same" --format tag)"
+if [ "$actual_beta_same" = "v0.1.0-beta.10-r2" ]; then
+  pass "resolve-release.py orders v0.1.0-beta.10-r2 > v0.1.0-beta.10 > v0.1.0-beta.2-r9"
+else
+  fail "resolve-release.py beta.10-r2 precedence failed: expected v0.1.0-beta.10-r2, got '${actual_beta_same}'"
+fi
+
+# End-to-end manage-feeds.sh resolve / inject / record / install-apk / summary tests
+mock_rel_dir="${tmp_dir}/mock_releases"
+mkdir -p "$mock_rel_dir"
+
+cat > "${mock_rel_dir}/vantage.json" <<'EOF'
+[
+  {"tag_name": "v1.4.2-rc.1", "draft": false, "prerelease": true, "published_at": "2026-12-20T12:00:00Z", "assets": []},
+  {"tag_name": "v1.4.1", "draft": false, "prerelease": false, "published_at": "2026-12-20T10:34:07Z", "assets": []},
+  {"tag_name": "1.3.10-test.1", "draft": false, "prerelease": true, "published_at": "2026-12-18T08:26:48Z", "assets": []}
+]
+EOF
+
+cat > "${mock_rel_dir}/nimbus.json" <<'EOF'
+[
+  {"tag_name": "v0.2.0-beta.1", "draft": true, "prerelease": true, "published_at": "2026-12-21T00:00:00Z", "assets": []},
+  {"tag_name": "v0.2.0-alpha.1", "draft": false, "prerelease": true, "published_at": "2026-12-20T00:00:00Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.10", "draft": false, "prerelease": true, "published_at": "2026-12-18T13:20:40Z", "assets": []},
+  {"tag_name": "v0.1.0-beta.9", "draft": false, "prerelease": true, "published_at": "2026-12-17T10:00:00Z", "assets": []}
+]
+EOF
+
+feeds_state="${tmp_dir}/feeds.state"
+feeds_gh_env="${tmp_dir}/feeds_github_env"
+: > "$feeds_gh_env"
+if FEEDS_RELEASES_DIR="$mock_rel_dir" ./scripts/manage-feeds.sh resolve devices/n3160-i210/seed.config "$feeds_state" "$feeds_gh_env" >/dev/null && \
+  grep -q '^vantage|Vantage|https://github.com/anothaDev/luci-theme-vantage.git|latest|v1.4.1||' "$feeds_state" && \
+  grep -q '^nimbus|Nimbus|https://github.com/rawvoid/luci-app-nimbus.git|latest-beta|v0.1.0-beta.10||NIMBUS_PKG_VERSION|NIMBUS_PKG_RELEASE|0.1.0_beta10|1|' "$feeds_state" && \
+  grep -qxF 'NIMBUS_PKG_VERSION=0.1.0_beta10' "$feeds_gh_env" && \
+  grep -qxF 'NIMBUS_PKG_RELEASE=1' "$feeds_gh_env"; then
+  pass "manage-feeds.sh resolves Vantage (v1.4.1) & Nimbus (v0.1.0-beta.10 -> 0.1.0_beta10-r1) into state & GITHUB_ENV"
+else
+  fail "manage-feeds.sh default resolve failed: $(cat "$feeds_state" 2>/dev/null || true)"
+fi
+
+# Verify multi-feed comma-separated FEED_VERSIONS overrides (pinned non-v tag + -r2 revision tag)
+feeds_override_state="${tmp_dir}/feeds_override.state"
+feeds_override_env="${tmp_dir}/feeds_override_env"
+: > "$feeds_override_env"
+if FEED_VERSIONS="vantage=1.3.10-test.1, nimbus=v0.1.0-beta.10-r2" \
+  ./scripts/manage-feeds.sh resolve devices/redmi-ax6-stock/seed.config "$feeds_override_state" "$feeds_override_env" >/dev/null && \
+  grep -q '^vantage|Vantage|.*|1.3.10-test.1|1.3.10-test.1||' "$feeds_override_state" && \
+  grep -q '^nimbus|Nimbus|.*|v0.1.0-beta.10-r2|v0.1.0-beta.10-r2||NIMBUS_PKG_VERSION|NIMBUS_PKG_RELEASE|0.1.0_beta10|2|' "$feeds_override_state" && \
+  grep -qxF 'NIMBUS_PKG_VERSION=0.1.0_beta10' "$feeds_override_env" && \
+  grep -qxF 'NIMBUS_PKG_RELEASE=2' "$feeds_override_env"; then
+  pass "manage-feeds.sh parses comma-separated FEED_VERSIONS overrides offline"
+else
+  fail "manage-feeds.sh FEED_VERSIONS override failed"
+fi
+
+# Verify seed.config without external feed packages writes empty state with zero API calls
+mock_no_feeds_seed="${tmp_dir}/no-feeds.seed.config"
+feeds_empty_state="${tmp_dir}/feeds_empty.state"
+printf 'CONFIG_TARGET_x86_64=y\n' > "$mock_no_feeds_seed"
+if ./scripts/manage-feeds.sh resolve "$mock_no_feeds_seed" "$feeds_empty_state" >/dev/null && \
+  [ -f "$feeds_empty_state" ] && [ ! -s "$feeds_empty_state" ]; then
+  pass "manage-feeds.sh skips all feeds cleanly without API calls when seed.config omits them"
+else
+  fail "manage-feeds.sh empty seed.config test failed"
+fi
+
+# Verify inject appends src-git lines safely even when feeds.conf.default lacks trailing newline
+mock_feed_owrt="${tmp_dir}/mock_feed_owrt"
+mkdir -p "${mock_feed_owrt}/feeds" "${mock_feed_owrt}/scripts"
+printf 'src-git packages https://example.com/packages.git' > "${mock_feed_owrt}/feeds.conf.default"
+if ./scripts/manage-feeds.sh inject "$mock_feed_owrt" "$feeds_state" >/dev/null && \
+  grep -qxF 'src-git packages https://example.com/packages.git' "${mock_feed_owrt}/feeds.conf.default" && \
+  grep -qxF 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git;v1.4.1' "${mock_feed_owrt}/feeds.conf.default" && \
+  grep -qxF 'src-git nimbus https://github.com/rawvoid/luci-app-nimbus.git;v0.1.0-beta.10' "${mock_feed_owrt}/feeds.conf.default"; then
+  pass "manage-feeds.sh inject appends src-git entries cleanly with newline guard"
+else
+  fail "manage-feeds.sh inject test failed"
+fi
+
+# MF-2 / MF-R1 regression test: nimbus=main pointing at tagged commit recomputes NIMBUS_PKG_VERSION/RELEASE,
+# clears feeds/nimbus.tmp scan cache, and runs targeted 'feeds update -i nimbus'
+mock_rec_owrt="${tmp_dir}/mock_rec_owrt"
+mock_rec_seed="${tmp_dir}/mock_rec_nimbus_only.seed"
+mock_rec_state="${tmp_dir}/mock_rec.state"
+mock_rec_env="${tmp_dir}/mock_rec_gh_env"
+mock_reindex_log="${tmp_dir}/mock_reindex.log"
+printf 'CONFIG_PACKAGE_luci-app-nimbus=y\n' > "$mock_rec_seed"
+: > "$mock_rec_env"
+mkdir -p "${mock_rec_owrt}/feeds/nimbus" "${mock_rec_owrt}/feeds/nimbus.tmp/info" "${mock_rec_owrt}/scripts"
+printf 'stale-scan-cache\n' > "${mock_rec_owrt}/feeds/nimbus.tmp/info/.packageinfo-nimbus"
+
+git -C "${mock_rec_owrt}/feeds/nimbus" init -q
+git -C "${mock_rec_owrt}/feeds/nimbus" config user.email "test@example.com"
+git -C "${mock_rec_owrt}/feeds/nimbus" config user.name "Test"
+printf 'hello\n' > "${mock_rec_owrt}/feeds/nimbus/README"
+git -C "${mock_rec_owrt}/feeds/nimbus" add README
+git -C "${mock_rec_owrt}/feeds/nimbus" commit -q -m "release commit"
+git -C "${mock_rec_owrt}/feeds/nimbus" tag -a "v0.1.0-beta.10" -m "v0.1.0-beta.10"
+expected_rec_sha="$(git -C "${mock_rec_owrt}/feeds/nimbus" rev-parse --short HEAD)"
+
+cat > "${mock_rec_owrt}/scripts/feeds" <<EOF
+#!/usr/bin/env sh
+printf '%s|%s|%s\n' "\$*" "\${NIMBUS_PKG_VERSION:-}" "\${NIMBUS_PKG_RELEASE:-}" >> "${mock_reindex_log}"
+EOF
+chmod +x "${mock_rec_owrt}/scripts/feeds"
+
+if FEED_VERSIONS="nimbus=main" ./scripts/manage-feeds.sh resolve "$mock_rec_seed" "$mock_rec_state" "$mock_rec_env" >/dev/null && \
+  [ ! -s "$mock_rec_env" ] && \
+  ./scripts/manage-feeds.sh record "$mock_rec_owrt" "$mock_rec_state" "$mock_rec_env" >/dev/null && \
+  [ ! -e "${mock_rec_owrt}/feeds/nimbus.tmp" ] && \
+  grep -qxF 'NIMBUS_PKG_VERSION=0.1.0_beta10' "$mock_rec_env" && \
+  grep -qxF 'NIMBUS_PKG_RELEASE=1' "$mock_rec_env" && \
+  grep -qxF 'update -i nimbus|0.1.0_beta10|1' "$mock_reindex_log" && \
+  summary_rec="$(./scripts/manage-feeds.sh summary "$mock_rec_state")" && \
+  grep -qxF -- "- **Nimbus Feed**: \`v0.1.0-beta.10\` (\`${expected_rec_sha}\`), pkg: \`0.1.0_beta10-r1\`" <<< "$summary_rec"; then
+  pass "manage-feeds.sh record recomputes NIMBUS_PKG_VERSION/RELEASE on tagged main, purges scan cache, and runs targeted update -i"
+else
+  fail "manage-feeds.sh record tagged-main recomputation failed"
+fi
+
+# SI-R1 regression test: multi-tag commit preserves explicitly pinned tag (v0.1.0-beta.10-r2) without downgrading to v0.1.0-beta.10
+git -C "${mock_rec_owrt}/feeds/nimbus" tag -a "v0.1.0-beta.10-r2" -m "v0.1.0-beta.10-r2"
+rm -f "$mock_reindex_log"
+: > "$mock_rec_env"
+if FEED_VERSIONS="nimbus=v0.1.0-beta.10-r2" ./scripts/manage-feeds.sh resolve "$mock_rec_seed" "$mock_rec_state" "$mock_rec_env" >/dev/null && \
+  ./scripts/manage-feeds.sh record "$mock_rec_owrt" "$mock_rec_state" "$mock_rec_env" >/dev/null && \
+  [ ! -e "$mock_reindex_log" ] && \
+  summary_multi="$(./scripts/manage-feeds.sh summary "$mock_rec_state")" && \
+  grep -qxF -- "- **Nimbus Feed**: \`v0.1.0-beta.10-r2\` (\`${expected_rec_sha}\`), pkg: \`0.1.0_beta10-r2\`" <<< "$summary_multi"; then
+  pass "manage-feeds.sh record preserves pinned tag v0.1.0-beta.10-r2 verbatim on multi-tag HEAD"
+else
+  fail "manage-feeds.sh record multi-tag preservation test failed"
+fi
+
+# Verify untagged main commit succeeds without spurious reindex and keeps pkg version empty
+printf 'next\n' >> "${mock_rec_owrt}/feeds/nimbus/README"
+git -C "${mock_rec_owrt}/feeds/nimbus" add README
+git -C "${mock_rec_owrt}/feeds/nimbus" commit -q -m "untagged dev commit"
+untagged_sha="$(git -C "${mock_rec_owrt}/feeds/nimbus" rev-parse --short HEAD)"
+rm -f "$mock_reindex_log"
+: > "$mock_rec_env"
+if FEED_VERSIONS="nimbus=main" ./scripts/manage-feeds.sh resolve "$mock_rec_seed" "$mock_rec_state" "$mock_rec_env" >/dev/null && \
+  ./scripts/manage-feeds.sh record "$mock_rec_owrt" "$mock_rec_state" "$mock_rec_env" >/dev/null 2>&1 && \
+  [ ! -s "$mock_rec_env" ] && \
+  [ ! -e "$mock_reindex_log" ] && \
+  summary_untagged="$(./scripts/manage-feeds.sh summary "$mock_rec_state")" && \
+  grep -qxF -- "- **Nimbus Feed**: \`main\` (\`${untagged_sha}\`)" <<< "$summary_untagged"; then
+  pass "manage-feeds.sh record handles untagged branch commit cleanly without spurious re-index"
+else
+  fail "manage-feeds.sh record untagged branch test failed"
+fi
+
+# Verify record fails fast if feeds/<name>/.git is missing
+rm -rf "${mock_rec_owrt}/feeds/nimbus"
+if ./scripts/manage-feeds.sh record "$mock_rec_owrt" "$mock_rec_state" >/dev/null 2>&1; then
+  fail "manage-feeds.sh record should fail when feeds/<name>/.git is missing"
+else
+  pass "manage-feeds.sh record fails fast when feeds/<name>/.git is missing"
+fi
+
+# SI-1 / install-apk end-to-end test: ROM key + repositories.d/<name>.list, source-only feed, unselected skip, atomic bad-SHA failure
+mock_custom_feeds="${tmp_dir}/custom_feeds_dir"
+mock_local_keys="${tmp_dir}/local_keys_dir"
+mock_apk_owrt="${tmp_dir}/mock_apk_owrt"
+mock_apk_seed="${tmp_dir}/mock_apk.seed"
+mock_apk_state="${tmp_dir}/mock_apk.state"
+mkdir -p "$mock_custom_feeds" "$mock_local_keys" "$mock_apk_owrt"
+cp "$mock_pub_key" "${mock_local_keys}/custom-signing.pem"
+
+cat > "${mock_custom_feeds}/withapk.env" <<EOF
+FEED_TITLE="WithAPK"
+FEED_REPO="https://github.com/org/withapk.git"
+FEED_VERSION="v1.0.0"
+FEED_PACKAGES="luci-app-withapk"
+FEED_APK_KEY_NAME="custom-signing.pem"
+FEED_APK_KEY_URL="https://org.github.io/withapk/custom-signing.pem"
+FEED_APK_KEY_SHA256="${mock_pub_sha}"
+FEED_APK_REPO_URL="https://org.github.io/withapk/packages.adb"
+EOF
+
+cat > "${mock_custom_feeds}/srconly.env" <<'EOF'
+FEED_TITLE="SrcOnly"
+FEED_REPO="https://github.com/org/srconly.git"
+FEED_VERSION="v2.0.0"
+FEED_PACKAGES="luci-app-srconly"
+EOF
+
+cat > "$mock_apk_seed" <<'EOF'
+CONFIG_PACKAGE_luci-app-withapk=y
+CONFIG_PACKAGE_luci-app-srconly=y
+EOF
+cp "$mock_apk_seed" "${mock_apk_owrt}/.config"
+
+if FEEDS_DIR="$mock_custom_feeds" ./scripts/manage-feeds.sh validate >/dev/null && \
+  FEEDS_DIR="$mock_custom_feeds" ./scripts/manage-feeds.sh resolve "$mock_apk_seed" "$mock_apk_state" >/dev/null && \
+  ./scripts/manage-feeds.sh install-apk "$mock_apk_owrt" "$mock_apk_state" "$mock_local_keys" >/dev/null && \
+  [ -f "${mock_apk_owrt}/files/etc/apk/keys/custom-signing.pem" ] && \
+  cmp -s "$mock_pub_key" "${mock_apk_owrt}/files/etc/apk/keys/custom-signing.pem" && \
+  [ -f "${mock_apk_owrt}/files/etc/apk/repositories.d/withapk.list" ] && \
+  grep -qxF 'https://org.github.io/withapk/packages.adb' "${mock_apk_owrt}/files/etc/apk/repositories.d/withapk.list" && \
+  [ ! -e "${mock_apk_owrt}/files/etc/apk/repositories.d/srconly.list" ] && \
+  python3 -c 'import os, sys; sys.exit(0 if all((os.stat(p).st_mode & 0o777) == 0o644 for p in sys.argv[1:]) else 1)' \
+    "${mock_apk_owrt}/files/etc/apk/keys/custom-signing.pem" \
+    "${mock_apk_owrt}/files/etc/apk/repositories.d/withapk.list"; then
+  pass "manage-feeds.sh supports source-only feeds and installs ROM APK key + repositories.d/<feed>.list (0644)"
+else
+  fail "manage-feeds.sh install-apk / source-only feed test failed"
+fi
+
+# Atomic failure on SHA-256 mismatch leaves neither key nor .list
+mock_apk_bad_owrt="${tmp_dir}/mock_apk_bad_owrt"
+mkdir -p "$mock_apk_bad_owrt"
+cp "$mock_apk_seed" "${mock_apk_bad_owrt}/.config"
+sed "s/${mock_pub_sha}/${bad_sha}/" "$mock_apk_state" > "${tmp_dir}/mock_apk_bad.state"
+if ./scripts/manage-feeds.sh install-apk "$mock_apk_bad_owrt" "${tmp_dir}/mock_apk_bad.state" "$mock_local_keys" >/dev/null 2>&1 || \
+  [ -e "${mock_apk_bad_owrt}/files/etc/apk/keys/custom-signing.pem" ] || \
+  [ -e "${mock_apk_bad_owrt}/files/etc/apk/repositories.d/withapk.list" ]; then
+  fail "manage-feeds.sh install-apk should leave no key or .list file on SHA-256 mismatch"
+else
+  pass "manage-feeds.sh install-apk leaves neither key nor .list file on SHA-256 mismatch"
+fi
+
+# FEED_VERSIONS parser negative tests
+for bad_fv in \
+  "unknown=v1.0.0" \
+  "vantage" \
+  "=v1.4.1" \
+  "vantage=" \
+  "vantage=v1.4.1," \
+  ",vantage=v1.4.1" \
+  "vantage=v1.4.1,,nimbus=main" \
+  "vantage=v1.4.0,vantage=v1.4.1" \
+  "nimbus=latest-bata" \
+  "vantage=-foo" \
+  "vantage=." \
+  "vantage=foo//bar" \
+  "vantage=../bad" \
+  "vantage=v1.4.1."; do
+  rc=0
+  FEED_VERSIONS="$bad_fv" ./scripts/manage-feeds.sh validate >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    pass "manage-feeds.sh rejects invalid FEED_VERSIONS (exit 1): '${bad_fv}'"
+  else
+    fail "manage-feeds.sh expected exit 1 for invalid FEED_VERSIONS '${bad_fv}', got rc=${rc}"
+  fi
+done
+
+# Malformed feed .env and cross-feed duplicate negative tests
+mock_bad_feeds="${tmp_dir}/bad_feeds"
+mkdir -p "$mock_bad_feeds"
+while IFS='|' read -r bad_label bad_body; do
+  bad_env="${mock_bad_feeds}/badfeed.env"
+  printf '%b\n' "$bad_body" > "$bad_env"
+  if ./scripts/manage-feeds.sh validate "$bad_env" >/dev/null 2>&1; then
+    fail "manage-feeds.sh failed to reject invalid feed .env (${bad_label})"
+  else
+    pass "manage-feeds.sh rejects invalid feed .env: ${bad_label}"
+  fi
+done <<EOF
+missing FEED_TITLE|FEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"
+empty FEED_PACKAGES|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES=""
+partial FEED_APK fields|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_APK_KEY_NAME="a.pem"\nFEED_APK_KEY_URL="https://example.com/a.pem"
+partial FEED_PKG_VAR|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_PKG_VERSION_VAR="FOO_VER"
+reserved FEED_PKG_VAR|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_PKG_VERSION_VAR="GITHUB_ENV"\nFEED_PKG_RELEASE_VAR="FOO_REL"
+traversal FEED_APK_KEY_NAME|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_APK_KEY_NAME="../evil.pem"\nFEED_APK_KEY_URL="https://example.com/a.pem"\nFEED_APK_KEY_SHA256="${mock_pub_sha}"\nFEED_APK_REPO_URL="https://example.com/packages.adb"
+http FEED_APK_KEY_URL|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_APK_KEY_NAME="a.pem"\nFEED_APK_KEY_URL="http://example.com/a.pem"\nFEED_APK_KEY_SHA256="${mock_pub_sha}"\nFEED_APK_REPO_URL="https://example.com/packages.adb"
+bad FEED_APK_KEY_SHA256|FEED_TITLE="Test"\nFEED_REPO="https://github.com/org/repo.git"\nFEED_VERSION="v1.0.0"\nFEED_PACKAGES="pkg"\nFEED_APK_KEY_NAME="a.pem"\nFEED_APK_KEY_URL="https://example.com/a.pem"\nFEED_APK_KEY_SHA256="not-hex"\nFEED_APK_REPO_URL="https://example.com/packages.adb"
+EOF
+
+mock_dup_feeds="${tmp_dir}/dup_feeds"
+mkdir -p "$mock_dup_feeds"
+cp "${mock_custom_feeds}/withapk.env" "${mock_dup_feeds}/feed1.env"
+cp "${mock_custom_feeds}/withapk.env" "${mock_dup_feeds}/feed2.env"
+if FEEDS_DIR="$mock_dup_feeds" ./scripts/manage-feeds.sh validate >/dev/null 2>&1; then
+  fail "manage-feeds.sh should reject duplicate FEED_APK_KEY_NAME across feeds"
+else
+  pass "manage-feeds.sh rejects duplicate FEED_APK_KEY_NAME across feeds"
+fi
 
 if ./scripts/resolve-release.py --repo SagerNet/sing-box --spec latest-bata --validate-only >/dev/null 2>&1; then
   fail "resolve-release.py should reject unknown dynamic channel typo"

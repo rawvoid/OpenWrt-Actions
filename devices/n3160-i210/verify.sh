@@ -78,6 +78,7 @@ require_cfg "CONFIG_CCACHE"
 forbid_cfg "CONFIG_TARGET_OPTIONS"
 forbid_cfg "CONFIG_FEED_video"
 forbid_cfg "CONFIG_FEED_vantage"
+forbid_cfg "CONFIG_FEED_nimbus"
 require_cfg "CONFIG_LUCI_LANG_zh_Hans"
 
 # 3. Required hardware drivers, kernel modules & packages
@@ -92,6 +93,8 @@ required_packages=(
   kmod-crypto-gcm
   kmod-crypto-sha256
   kmod-tcp-bbr
+  nftables-json
+  kmod-nft-fib
   kmod-nft-tproxy
   kmod-nft-socket
   kmod-nft-queue
@@ -121,6 +124,9 @@ required_packages=(
   wireguard-tools
   kmod-wireguard
   luci-app-zerotier
+  nimbus
+  luci-app-nimbus
+  luci-i18n-nimbus-zh-cn
   luci-theme-bootstrap
   luci-theme-vantage
   luci-i18n-vantage-theme-zh-cn
@@ -173,6 +179,7 @@ forbidden_symbols=(
   CONFIG_PACKAGE_ip-tiny
   CONFIG_PACKAGE_miniupnpd-iptables
   CONFIG_PACKAGE_iptables-zz-legacy
+  CONFIG_PACKAGE_nftables-nojson
   CONFIG_PACKAGE_automount
   CONFIG_PACKAGE_kmod-drm-i915
   CONFIG_PACKAGE_i915-firmware-dmc
