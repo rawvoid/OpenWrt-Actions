@@ -157,6 +157,8 @@ required_packages=(
   luci-i18n-vantage-theme-zh-cn
   luci-app-vantage
   luci-i18n-vantage-zh-cn
+  luci-app-vantage-traffic
+  luci-i18n-vantage-traffic-zh-cn
   luci-i18n-base-zh-cn
   luci-i18n-firewall-zh-cn
   luci-i18n-package-manager-zh-cn

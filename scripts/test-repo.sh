@@ -334,6 +334,12 @@ run_negative_fixture "missing luci-theme-vantage" "${tmp_dir}/missing_vantage_th
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_app.config"
 run_negative_fixture "missing luci-app-vantage" "${tmp_dir}/missing_vantage_app.config"
 
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage-traffic=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_traffic.config"
+run_negative_fixture "missing luci-app-vantage-traffic" "${tmp_dir}/missing_vantage_traffic.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-i18n-vantage-traffic-zh-cn=y' "${tmp_dir}/pass.config" > "${tmp_dir}/missing_vantage_traffic_zh_cn.config"
+run_negative_fixture "missing luci-i18n-vantage-traffic-zh-cn" "${tmp_dir}/missing_vantage_traffic_zh_cn.config"
+
 for req_sym in \
   "CONFIG_PACKAGE_nimbus=y" \
   "CONFIG_PACKAGE_luci-app-nimbus=y" \
@@ -410,6 +416,12 @@ run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-theme-v
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_app.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_missing_vantage_app.config"
 
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage-traffic=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_traffic.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-app-vantage-traffic" "${tmp_dir}/ax6_missing_vantage_traffic.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-i18n-vantage-traffic-zh-cn=y' "${tmp_dir}/ax6_pass.config" > "${tmp_dir}/ax6_missing_vantage_traffic_zh_cn.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock/verify.sh "missing luci-i18n-vantage-traffic-zh-cn" "${tmp_dir}/ax6_missing_vantage_traffic_zh_cn.config"
+
 for req_sym in \
   "CONFIG_PACKAGE_nimbus=y" \
   "CONFIG_PACKAGE_luci-app-nimbus=y" \
@@ -472,6 +484,12 @@ run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-the
 
 grep -vxF 'CONFIG_PACKAGE_luci-app-vantage=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_app.config"
 run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-app-vantage" "${tmp_dir}/ax6_nss_missing_vantage_app.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-app-vantage-traffic=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_traffic.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-app-vantage-traffic" "${tmp_dir}/ax6_nss_missing_vantage_traffic.config"
+
+grep -vxF 'CONFIG_PACKAGE_luci-i18n-vantage-traffic-zh-cn=y' "${tmp_dir}/ax6_nss_pass.config" > "${tmp_dir}/ax6_nss_missing_vantage_traffic_zh_cn.config"
+run_ax6_negative_fixture devices/redmi-ax6-stock-nss/verify.sh "missing luci-i18n-vantage-traffic-zh-cn" "${tmp_dir}/ax6_nss_missing_vantage_traffic_zh_cn.config"
 
 for req_sym in \
   "CONFIG_PACKAGE_nimbus=y" \
